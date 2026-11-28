@@ -23,6 +23,8 @@ import numpy as np
 from scipy.stats import t as student_t
 from scipy.stats import wilcoxon as _scipy_wilcoxon
 
+from core.i18n import tr as _t
+
 
 @dataclass(frozen=True)
 class NadeauBengioResult:
@@ -163,7 +165,7 @@ def bell_mccaffrey_df(sizes: np.ndarray) -> float:
     """Gradi di libertà di Bell e McCaffrey (2002) per la varianza CR2 della media pesata
     (regressione sulla sola intercetta), con modello di lavoro a errori indipendenti e
     omoschedastici. Con gruppi di uguale dimensione vale G - 1; con dimensioni diverse è minore
-    (Imbens e Kolesár 2016). Formula: (tr M)^2 / tr(M^2), con M = A^(1/2) K A^(1/2),
+    (Imbens e Kolesár 2016). Formula: (tr M)^2 / _t(M^2), con M = A^(1/2) K A^(1/2),
     K = diag(n) - n n'/N e A = diag(1 / ((1 - n_g/N) N^2))."""
     n = np.asarray(sizes, dtype=float)
     N = n.sum()
@@ -219,7 +221,8 @@ def cluster_t_interval(
         return ClusterInterval(mean, float("nan"), float("nan"), G, len(v), False, method, df, reason)
 
     if G < max(min_groups, 2):
-        return refused(f"{G} pazienti, ne servono almeno {max(min_groups, 2)}")
+        return refused(_t(f"{G} pazienti, ne servono almeno {max(min_groups, 2)}",
+                          f"{G} patients, at least {max(min_groups, 2)} needed"))
     sizes = np.bincount(codes).astype(float)
     sums = np.bincount(codes, weights=v)
     N = sizes.sum()
@@ -227,12 +230,14 @@ def cluster_t_interval(
     var = float(np.sum(S ** 2 / (1.0 - sizes / N)) / N ** 2)
     df = bell_mccaffrey_df(sizes)
     if not var > 0:
-        return refused("nessuna variabilità fra pazienti: intervallo non definito", df)
+        return refused(_t("nessuna variabilità fra pazienti: intervallo non definito",
+                          "no variability between patients: interval undefined"), df)
     q = float(student_t.ppf(0.5 + level / 2, df))
     se = float(np.sqrt(var))
     if scale == "logit":
         if not 0.0 < mean < 1.0:
-            return refused(f"tasso pari a {mean:g}: intervallo su scala logit non definito", df)
+            return refused(_t(f"tasso pari a {mean:g}: intervallo su scala logit non definito",
+                              f"rate equal to {mean:g}: interval on the logit scale undefined"), df)
         lg = np.log(mean / (1.0 - mean))
         sl = se / (mean * (1.0 - mean))
         lo, hi = 1.0 / (1.0 + np.exp(-(lg - q * sl))), 1.0 / (1.0 + np.exp(-(lg + q * sl)))
@@ -272,7 +277,8 @@ def cluster_bootstrap(
         return ClusterInterval(mean=mean, ci_low=float("nan"), ci_high=float("nan"),
                                n_groups=n_groups, n_obs=len(v), sufficient=False,
                                method="bootstrap percentile sui gruppi",
-                               reason=f"{n_groups} gruppi, ne servono almeno {min_groups}")
+                               reason=_t(f"{n_groups} gruppi, ne servono almeno {min_groups}",
+                                         f"{n_groups} groups, at least {min_groups} needed"))
 
     by_group = {grp: v[g == grp] for grp in unique_groups}
     rng = np.random.default_rng(seed)

@@ -27,6 +27,10 @@ DEMO_LEAKAGE_NOTE = (
     "Dati sintetici costruiti apposta: l'etichetta è assegnata a caso a livello di paziente e ogni "
     "paziente ha un'impronta genica propria, quindi lo split casuale delle cellule supera lo split per "
     "paziente PER COSTRUZIONE. Il divario mostra come lo strumento lo riporta, non è un risultato.")
+DEMO_LEAKAGE_NOTE_EN = (
+    "Synthetic data built on purpose: the label is assigned at random at patient level and each patient has "
+    "its own gene signature, so the random split of cells beats the per-patient split BY CONSTRUCTION. The "
+    "gap shows how the tool reports it; it is not a result.")
 
 
 def make_leakage_dataset(
@@ -454,3 +458,49 @@ def make_cd8_fraction_dataset(
             rows.append({"patient": pid, "compartment": "Tumor", "celltype": c,
                          "audit_reference_label": r})
     return pd.DataFrame(rows), truth
+
+
+# --------------------------------------------------------------------------- #
+# Modulo C
+# --------------------------------------------------------------------------- #
+def make_interaction_dataset(
+    n_patients: int = 10,
+    cells_per_patient: int = 150,
+    n_genes: int = 200,
+    effect: float = 2.0,
+    mode: str = "xor",
+    seed: int = 0,
+    patient_col: str = "patient_id",
+    label_col: str = "label",
+) -> ad.AnnData:
+    """Dataset con un'interazione fra due geni inserita di proposito, per il Modulo C.
+
+    In ogni cellula i geni ``GENE_A`` e ``GENE_B`` sono indipendentemente «alti» (log-media
+    aumentata di ``effect``) o «bassi», con probabilità 1/2. Con ``mode="xor"`` l'etichetta è
+    ``X`` se esattamente uno dei due è alto, ``Y`` altrimenti: le medie di ``GENE_A`` e ``GENE_B``
+    sono uguali nelle due classi, quindi una regressione logistica sui singoli geni non può separarle
+    e un modello ad alberi sì. Con ``mode="additive"`` l'etichetta è ``X`` se ``GENE_A`` è alto
+    (effetto lineare, controllo: nessun vantaggio atteso del modello non lineare). Gli altri geni
+    sono rumore con una piccola componente per paziente; ogni paziente ha cellule di entrambe le
+    classi. Conteggi Poisson interi."""
+    if mode not in ("xor", "additive"):
+        raise ValueError("mode deve essere 'xor' o 'additive'")
+    rng = np.random.default_rng(seed)
+    base = rng.normal(0.5, 0.6, n_genes)
+    names = [f"gene_{i}" for i in range(n_genes)]
+    names[0], names[1] = "GENE_A", "GENE_B"
+    rows, pats, labs = [], [], []
+    for p in range(n_patients):
+        pat_eff = rng.normal(0, 0.2, n_genes)
+        a_hi = rng.random(cells_per_patient) < 0.5
+        b_hi = rng.random(cells_per_patient) < 0.5
+        lab = np.where(a_hi ^ b_hi, "X", "Y") if mode == "xor" else np.where(a_hi, "X", "Y")
+        lm = base + pat_eff + rng.normal(0, 0.3, (cells_per_patient, n_genes))
+        lm[:, 0] += effect * a_hi
+        lm[:, 1] += effect * b_hi
+        rows.append(rng.poisson(np.exp(np.clip(lm, -5, 8))))
+        pats += [f"PZ{p:02d}"] * cells_per_patient
+        labs += list(lab)
+    X = sp.csr_matrix(np.vstack(rows).astype(np.float32))
+    obs = pd.DataFrame({patient_col: pats, label_col: labs})
+    return ad.AnnData(X=X, obs=obs, var=pd.DataFrame(index=names))

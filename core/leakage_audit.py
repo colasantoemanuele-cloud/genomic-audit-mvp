@@ -41,7 +41,9 @@ from sklearn.metrics import f1_score
 from sklearn.model_selection import LeaveOneGroupOut, StratifiedGroupKFold, StratifiedKFold
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
+from threadpoolctl import threadpool_limits
 
+from core.i18n import tr as _t
 from core.stats import NadeauBengioResult, holm_adjust, nadeau_bengio_test, wilcoxon_min_pvalue, wilcoxon_test
 
 ALPHA = 0.05
@@ -55,6 +57,13 @@ MIN_PATIENTS_FOR_MODEL_COMPARISON_DEFAULT = 8
 GAP_ALERT = 0.05
 # modello di riferimento del confronto fra modelli, fissato prima di vedere i dati (A3)
 REFERENCE_MODEL = "logreg"
+# thread BLAS durante fit e predict di ogni fold. lbfgs converge (tol 1e-4) ma il punto d'arresto
+# dipende dall'ordine delle somme in virgola mobile, che cambia col numero di thread BLAS: su GSE144735
+# (40 classi) un fold dava macro-F1 0,7111 con 12 thread e 0,7186 con 1. Con tol 1e-6 la differenza
+# scende a 0,0011 ma il tempo sale di 7 volte. Fissare 1 thread rende i numeri uguali su ogni macchina
+# con lo stesso BLAS, a qualunque valore di OMP_NUM_THREADS/OPENBLAS_NUM_THREADS. OpenMP (gradient
+# boosting, LightGBM) resta libero; i fold possono comunque girare in parallelo (n_jobs).
+BLAS_THREADS = 1
 
 Progress = Callable[[str], None]
 
@@ -227,8 +236,8 @@ class _Clock:
             return
         el = time.time() - self.t0
         eta = el / self.done * (self.total - self.done)
-        self.progress(f"[{self.done}/{self.total}] {what} -- trascorsi {el:.0f} s, "
-                      f"stima residua {eta:.0f} s")
+        self.progress(_t(f"[{self.done}/{self.total}] {what} -- trascorsi {el:.0f} s, stima residua {eta:.0f} s",
+                         f"[{self.done}/{self.total}] {what} -- elapsed {el:.0f} s, estimated remaining {eta:.0f} s"))
 
 
 def _top_genes(pipe: Pipeline, gene_names: np.ndarray, k: int) -> list[str]:
@@ -248,16 +257,21 @@ def _fit_fold(X, y, groups, tr, te, i, classes, make_pipe, max_train, seed, gene
     tr = cap_training(tr, groups, max_train, seed + i)
     present = np.unique(y[tr])
     if len(present) < 2:
-        raise ValueError(
+        raise ValueError(_t(
             f"nel fold {i + 1} il training contiene una sola classe ('{present[0]}'): lasciando fuori "
             f"i pazienti del test non resta nessuna cellula delle altre classi. Succede quando una "
-            f"classe compare in un solo paziente: servono almeno 2 pazienti per classe.")
+            f"classe compare in un solo paziente: servono almeno 2 pazienti per classe.",
+            f"in fold {i + 1} the training set contains a single class ('{present[0]}'): leaving out the "
+            f"test patients, no cell of the other classes remains. This happens when a class appears in a "
+            f"single patient: at least 2 patients per class are needed."))
     pipe = make_pipe()
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always", ConvergenceWarning)
-        pipe.fit(X[tr], y[tr])
+    with threadpool_limits(limits=BLAS_THREADS, user_api="blas"):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", ConvergenceWarning)
+            pipe.fit(X[tr], y[tr])
+        pred = pipe.predict(X[te])
     not_converged = any(issubclass(w.category, ConvergenceWarning) for w in caught)
-    s, a = fold_macro_f1(y[te], pipe.predict(X[te]), classes)
+    s, a = fold_macro_f1(y[te], pred, classes)
     top = _top_genes(pipe, gene_names, N_TOP_GENES_XAI) if gene_names is not None else None
     return s, a, len(tr), len(te), n_before, top, not_converged
 
@@ -335,7 +349,8 @@ def _compare(scores: dict[str, SchemeSummary], reference: str = REFERENCE_MODEL)
     esposti, perché non calibrati in questo regime (vedi ``PairwiseComparison``). Il modello con
     la media più alta è solo un'informazione descrittiva: non è scelto e poi testato."""
     if reference not in scores:
-        raise ValueError(f"modello di riferimento '{reference}' assente dal confronto")
+        raise ValueError(_t(f"modello di riferimento '{reference}' assente dal confronto",
+                            f"reference model '{reference}' missing from the comparison"))
     ref = scores[reference]
     others = [m for m in scores if m != reference]
     raw = []
@@ -433,42 +448,63 @@ def _narrative(grouped: SchemeSummary, random_: SchemeSummary, gap: float, std_r
     """Testo del Modulo A: macro-F1 dei due schemi, divario rispetto alla soglia di rumore e avvertenze
     (classi assenti, mancata convergenza, sottocampionamento)."""
     if abs(gap) <= GAP_ALERT:
-        gap_txt = (f"Divario sulla media: {gap:+.3f}, entro la soglia di rumore dichiarata (±{GAP_ALERT:g}): "
-                   f"nessuna direzione indicata.")
+        gap_txt = _t(f"Divario sulla media: {gap:+.3f}, entro la soglia di rumore dichiarata (±{GAP_ALERT:g}): "
+                     f"nessuna direzione indicata.",
+                     f"Gap of the means: {gap:+.3f}, within the declared noise threshold (±{GAP_ALERT:g}): "
+                     f"no direction given.")
     else:
-        direzione = "più alta" if gap > 0 else "più bassa"
-        gap_txt = (f"Divario sulla media: {gap:+.3f} -- lo split casuale dà una macro-F1 {direzione} di "
-                   f"{abs(gap):.3f} punti rispetto allo split per paziente, oltre la soglia di rumore "
-                   f"dichiarata (±{GAP_ALERT:g}).")
+        direzione = _t("più alta" if gap > 0 else "più bassa", "higher" if gap > 0 else "lower")
+        gap_txt = _t(f"Divario sulla media: {gap:+.3f} -- lo split casuale dà una macro-F1 {direzione} di "
+                     f"{abs(gap):.3f} punti rispetto allo split per paziente, oltre la soglia di rumore "
+                     f"dichiarata (±{GAP_ALERT:g}).",
+                     f"Gap of the means: {gap:+.3f} -- the random split gives a macro-F1 {direzione} by "
+                     f"{abs(gap):.3f} points than the per-patient split, beyond the declared noise threshold "
+                     f"(±{GAP_ALERT:g}).")
     parts = [
-        f"Split per paziente (stima della prestazione su pazienti non visti): macro-F1 = "
-        f"{grouped.mean:.3f} ± {grouped.std:.3f} su {len(grouped.fold_scores)} fold.",
-        f"Split casuale sulle cellule (controllo negativo, NON una valutazione valida perché "
-        f"mette cellule dello stesso paziente sia in train sia in test): macro-F1 = "
-        f"{random_.mean:.3f} ± {random_.std:.3f}.",
+        _t(f"Split per paziente (stima della prestazione su pazienti non visti): macro-F1 = "
+           f"{grouped.mean:.3f} ± {grouped.std:.3f} su {len(grouped.fold_scores)} fold.",
+           f"Per-patient split (estimate of performance on unseen patients): macro-F1 = "
+           f"{grouped.mean:.3f} ± {grouped.std:.3f} over {len(grouped.fold_scores)} folds."),
+        _t(f"Split casuale sulle cellule (controllo negativo, NON una valutazione valida perché "
+           f"mette cellule dello stesso paziente sia in train sia in test): macro-F1 = "
+           f"{random_.mean:.3f} ± {random_.std:.3f}.",
+           f"Random split of cells (negative control, NOT a valid evaluation because it puts cells of the "
+           f"same patient in both training and test): macro-F1 = {random_.mean:.3f} ± {random_.std:.3f}."),
         gap_txt,
     ]
     if std_ratio > 0 and np.isfinite(std_ratio):
-        parts.append(
+        parts.append(_t(
             f"Rapporto fra le deviazioni standard fra fold (per paziente / casuale): {std_ratio:.1f}. "
             f"È descrittivo: con pochi fold, correlati fra loro, la deviazione standard fra fold non "
-            f"è una stima valida dell'incertezza sulla prestazione.")
+            f"è una stima valida dell'incertezza sulla prestazione.",
+            f"Ratio of the standard deviations between folds (per patient / random): {std_ratio:.1f}. "
+            f"It is descriptive: with few, mutually correlated folds the standard deviation between folds "
+            f"is not a valid estimate of the uncertainty on performance."))
     if grouped.n_folds_with_absent_classes:
-        parts.append(
-            f"In {grouped.n_folds_with_absent_classes} fold su {len(grouped.fold_scores)} dello "
-            f"split per paziente alcune classi non compaiono nel test: la macro-F1 di quei fold "
-            f"è calcolata sulle sole classi presenti (le classi assenti sono elencate nel report).")
+        n, k = grouped.n_folds_with_absent_classes, len(grouped.fold_scores)
+        parts.append(_t(
+            f"In {n} fold su {k} dello split per paziente alcune classi non compaiono nel test: la macro-F1 "
+            f"di quei fold è calcolata sulle sole classi presenti (le classi assenti sono elencate nel report).",
+            f"In {n} of {k} folds of the per-patient split some classes do not appear in the test set: the "
+            f"macro-F1 of those folds is computed on the classes present only (absent classes are listed in "
+            f"the report)."))
     nc = grouped.n_not_converged + random_.n_not_converged
     if nc:
-        parts.append(
-            f"In {nc} fold su {len(grouped.fold_scores) + len(random_.fold_scores)} il classificatore "
-            f"non ha raggiunto la convergenza entro il numero massimo di iterazioni: i punteggi di "
-            f"quei fold vanno letti con cautela (succede tipicamente quando il segnale è debole o "
-            f"assente).")
+        k = len(grouped.fold_scores) + len(random_.fold_scores)
+        parts.append(_t(
+            f"In {nc} fold su {k} il classificatore non ha raggiunto la convergenza entro il numero massimo "
+            f"di iterazioni: i punteggi di quei fold vanno letti con cautela (succede tipicamente quando il "
+            f"segnale è debole o assente).",
+            f"In {nc} of {k} folds the classifier did not converge within the maximum number of iterations: "
+            f"the scores of those folds must be read with caution (it typically happens when the signal is "
+            f"weak or absent)."))
     if grouped.capped or random_.capped:
-        parts.append(
-            f"Il training è stato limitato a circa {max(grouped.n_train + random_.n_train):,} cellule "
-            f"per fold con un sottocampionamento stratificato per paziente (seme fisso).")
+        n = max(grouped.n_train + random_.n_train)
+        parts.append(_t(
+            f"Il training è stato limitato a circa {n:,} cellule per fold con un sottocampionamento "
+            f"stratificato per paziente (seme fisso).",
+            f"The training set was limited to about {n:,} cells per fold with subsampling stratified by "
+            f"patient (fixed seed)."))
     return " ".join(parts)
 
 
@@ -499,32 +535,41 @@ def run_leakage_audit(
         n_jobs = max(1, (os.cpu_count() or 1) - 1)
     obs = adata.obs
     if target_col not in obs.columns:
-        raise ValueError(f"colonna target '{target_col}' non trovata in adata.obs")
+        raise ValueError(_t(f"colonna target '{target_col}' non trovata in adata.obs",
+                            f"target column '{target_col}' not found in adata.obs"))
     if patient_col not in obs.columns:
-        raise ValueError(f"colonna paziente '{patient_col}' non trovata in adata.obs")
+        raise ValueError(_t(f"colonna paziente '{patient_col}' non trovata in adata.obs",
+                            f"patient column '{patient_col}' not found in adata.obs"))
 
     mask = obs[target_col].notna().values & obs[patient_col].notna().values
     y = obs[target_col].astype(str).values[mask]
     groups = obs[patient_col].astype(str).values[mask]
     X = sp.csr_matrix(adata.X[mask] if mask.sum() < len(obs) else adata.X)
     if X.nnz and (X.data < 0).any():
-        raise ValueError("la matrice contiene valori negativi: il Modulo A richiede conteggi grezzi")
+        raise ValueError(_t("la matrice contiene valori negativi: il Modulo A richiede conteggi grezzi",
+                            "the matrix contains negative values: Module A requires raw counts"))
     sample = X.data[: min(X.nnz, 1_000_000)]
     if sample.size and not np.allclose(sample, np.round(sample)):
-        raise ValueError(
+        raise ValueError(_t(
             "la matrice non contiene conteggi interi (sembra già normalizzata o log-trasformata): "
             "il Modulo A applica la propria normalizzazione e richiede conteggi grezzi. Usa il layer "
-            "dei conteggi (es. adata.layers['counts']) come adata.X.")
+            "dei conteggi (es. adata.layers['counts']) come adata.X.",
+            "the matrix does not contain integer counts (it looks already normalised or log-transformed): "
+            "Module A applies its own normalisation and requires raw counts. Use the counts layer (e.g. "
+            "adata.layers['counts']) as adata.X."))
     gene_names = np.asarray(adata.var_names.astype(str))
     n_patients = len(np.unique(groups))
     classes = np.array(sorted(np.unique(y)))
     if len(classes) < 2:
-        raise ValueError(f"servono almeno 2 classi in '{target_col}', trovate {len(classes)}")
+        raise ValueError(_t(f"servono almeno 2 classi in '{target_col}', trovate {len(classes)}",
+                            f"at least 2 classes are needed in '{target_col}', found {len(classes)}"))
     if n_patients < 2:
-        raise ValueError(f"servono almeno 2 pazienti in '{patient_col}', trovati {n_patients}")
+        raise ValueError(_t(f"servono almeno 2 pazienti in '{patient_col}', trovati {n_patients}",
+                            f"at least 2 patients are needed in '{patient_col}', found {n_patients}"))
     min_class = int(pd.Series(y).value_counts().min())
     if min_class < 2:
-        raise ValueError("almeno una classe ha una sola cellula: lo split casuale stratificato non è definito")
+        raise ValueError(_t("almeno una classe ha una sola cellula: lo split casuale stratificato non è definito",
+                            "at least one class has a single cell: the stratified random split is undefined"))
 
     # la SVD non può avere più componenti dei geni selezionati
     n_svd = max(1, min(n_svd, min(n_hvg, X.shape[1]) - 1))
@@ -534,17 +579,20 @@ def run_leakage_audit(
     n_models = len(_model_registry(seed))
     clock = _Clock(n_grouped + n_random + (n_models * n_patients if do_benchmark else 0), progress)
     if progress:
-        progress(f"Modulo A: {len(y):,} cellule, {X.shape[1]:,} geni, {n_patients} pazienti, "
-                 f"{len(classes)} classi. Addestramenti previsti: {clock.total}"
-                 + ("" if do_benchmark else " (confronto fra modelli escluso)") + ".")
+        progress(_t(f"Modulo A: {len(y):,} cellule, {X.shape[1]:,} geni, {n_patients} pazienti, "
+                    f"{len(classes)} classi. Addestramenti previsti: {clock.total}"
+                    + ("" if do_benchmark else " (confronto fra modelli escluso)") + ".",
+                    f"Module A: {len(y):,} cells, {X.shape[1]:,} genes, {n_patients} patients, "
+                    f"{len(classes)} classes. Planned fits: {clock.total}"
+                    + ("" if do_benchmark else " (model comparison excluded)") + "."))
 
     ref = lambda: _pipeline(_reference_model(seed), False, n_hvg, n_svd, seed)  # noqa: E731
     sgkf = StratifiedGroupKFold(n_splits=n_grouped, shuffle=True, random_state=seed)
     grouped = _run_folds(X, y, groups, list(sgkf.split(X, y, groups=groups)), classes, ref,
-                         "split per paziente", clock, max_train_cells, seed, gene_names, n_jobs)
+                         _t("split per paziente", "per-patient split"), clock, max_train_cells, seed, gene_names, n_jobs)
     skf = StratifiedKFold(n_splits=n_random, shuffle=True, random_state=seed)
     random_ = _run_folds(X, y, groups, list(skf.split(X, y)), classes, ref,
-                         "split casuale", clock, max_train_cells, seed, gene_names, n_jobs)
+                         _t("split casuale", "random split"), clock, max_train_cells, seed, gene_names, n_jobs)
 
     gap = random_.mean - grouped.mean
     std_ratio = (grouped.std / random_.std) if random_.std > 0 else float("inf")
@@ -560,7 +608,7 @@ def run_leakage_audit(
         for name, (est, reduce) in _model_registry(seed).items():
             make = lambda est=est, reduce=reduce: _pipeline(clone(est), reduce, n_hvg, n_svd, seed)  # noqa: E731
             # random forest e gradient boosting usano già tutti i core al loro interno
-            scores[name] = _run_folds(X, y, groups, logo, classes, make, f"confronto modelli: {name}",
+            scores[name] = _run_folds(X, y, groups, logo, classes, make, _t(f"confronto modelli: {name}", f"model comparison: {name}"),
                                       clock, max_train_cells, seed, None,
                                       n_jobs if name == "logreg" else 1)
         model_comparison = _compare(scores)

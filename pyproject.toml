@@ -1,6 +1,6 @@
 [project]
 name = "genomic-audit"
-version = "0.9.1"
+version = "0.10.0"
 description = "Audit del leakage per paziente e validazione dell'annotazione via TCR per coorti cliniche piccole"
 authors = [
     { name = "Emanuele Colasanto" }
@@ -14,6 +14,7 @@ dependencies = [
     "numpy>=1.26",
     "pandas>=2.2",
     "scikit-learn>=1.4",
+    "threadpoolctl>=3.1",
     "scipy>=1.12",
     "streamlit>=1.51",
     "altair>=5",
@@ -23,6 +24,11 @@ dependencies = [
 audit-sc = "cli:main"
 
 [project.optional-dependencies]
+# Modulo C (interazioni non lineari e pathway, esplorativo)
+pathway = [
+    "lightgbm>=4.0",
+    "shap>=0.45",
+]
 dev = [
     "pytest>=8.0",
     "pytest-xdist>=3.5",
@@ -37,6 +43,9 @@ build-backend = "setuptools.build_meta"
 packages = ["core"]
 py-modules = ["cli", "app"]
 
+[tool.setuptools.package-data]
+core = ["data/gene_sets/*.gmt.gz"]
+
 [tool.uv]
 package = true
 
@@ -49,8 +58,9 @@ markers = [
 
 [tool.ruff]
 line-length = 140
-# revisione/log: copie letterali dei comandi eseguiti (es. la prova C2 della guida), non codice del progetto
-extend-exclude = ["revisione/log"]
+# revisione/log: copie letterali dei comandi eseguiti (es. la prova C2 della guida), non codice del progetto;
+# analisi/: script dell'analisi dell'articolo, copiati come sono stati eseguiti (non fanno parte del pacchetto)
+extend-exclude = ["revisione/log", "analisi"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP"]

@@ -48,6 +48,7 @@ import numpy as np
 import pandas as pd
 import scipy.sparse as sp
 
+from core.i18n import tr as _t
 from core.stats import ClusterInterval, cluster_t_interval
 
 MIN_CELLS_DEFAULT = 2
@@ -67,6 +68,11 @@ TIE_RULES = {
     "correct": "contati come corretti, per sensibilità",
 }
 TIE_RULE_DEFAULT = "exclude"
+TIE_RULES_EN = {
+    "exclude": "excluded from the computation",
+    "error": "counted as errors, for sensitivity",
+    "correct": "counted as correct, for sensitivity",
+}
 
 BIOLOGICAL_ASSUMPTIONS = (
     "Ipotesi: le cellule dello stesso clone T (stessa CDR3 della catena TRB) hanno la stessa linea "
@@ -76,6 +82,19 @@ BIOLOGICAL_ASSUMPTIONS = (
     "restano della linea CD4, e una loro etichetta CD8 è un errore di linea. L'eccesso di discordanza è "
     "interpretabile solo con etichette di linea (CD4/CD8), non di stato (es. effettrici contro esauste)."
 )
+BIOLOGICAL_ASSUMPTIONS_EN = (
+    "Assumption: cells of the same T-cell clone (same CDR3 of the TRB chain) share the CD4/CD8 lineage. "
+    "Known exceptions that the module does not distinguish from an annotation error: CD4 cells with CD8αα, "
+    "MAIT, NKT and γδ cells (not separable by a clonotype based on TRB only), T-NK doublets, "
+    "compartment-specific ambient RNA. Cytotoxic CD4 cells are not an exception: they remain CD4 lineage, "
+    "and a CD8 label on them is a lineage error. The discordance excess is interpretable only with lineage "
+    "labels (CD4/CD8), not with state labels (e.g. effector vs exhausted)."
+)
+
+
+def biological_assumptions() -> str:
+    """Ipotesi biologiche del Modulo B nella lingua attiva."""
+    return _t(BIOLOGICAL_ASSUMPTIONS, BIOLOGICAL_ASSUMPTIONS_EN)
 
 
 # --------------------------------------------------------------------------- #
@@ -98,10 +117,11 @@ def parse_vdj_contigs(files: list[tuple]) -> pd.DataFrame:
     colonna ``library`` vale "" se le librerie non sono indicate.
     """
     if not files:
-        raise ValueError("nessun file VDJ fornito")
+        raise ValueError(_t("nessun file VDJ fornito", "no VDJ file given"))
     with_lib = {len(f) >= 4 and f[3] not in (None, "") for f in files}
     if len(with_lib) > 1:
-        raise ValueError("la libreria VDJ va indicata per tutti i file del manifest o per nessuno")
+        raise ValueError(_t("la libreria VDJ va indicata per tutti i file del manifest o per nessuno",
+                            "the VDJ library must be given for all files of the manifest or for none"))
     seen: dict[tuple[str, str, str], str] = {}
     frames = []
     for f in files:
@@ -109,11 +129,15 @@ def parse_vdj_contigs(files: list[tuple]) -> pd.DataFrame:
         library = str(f[3]) if len(f) >= 4 and f[3] not in (None, "") else ""
         key = (patient, compartment, library)
         if key in seen:
-            raise ValueError(
+            raise ValueError(_t(
                 f"due file VDJ ({seen[key]} e {path}) per paziente '{patient}', compartimento "
                 f"'{compartment}'" + (f", libreria '{library}'" if library else "") + ": lo stesso "
                 "barcode potrebbe comparire in entrambi. Aggiungi al manifest una colonna 'library' "
-                "e indica la colonna libreria dei metadati (--library-col).")
+                "e indica la colonna libreria dei metadati (--library-col).",
+                f"two VDJ files ({seen[key]} and {path}) for patient '{patient}', compartment "
+                f"'{compartment}'" + (f", library '{library}'" if library else "") + ": the same "
+                "barcode could appear in both. Add a 'library' column to the manifest and give the "
+                "library column of the metadata (--library-col)."))
         seen[key] = str(path)
         df = pd.read_csv(path, low_memory=False)
         for col in ("is_cell", "high_confidence", "productive", "full_length"):
@@ -122,7 +146,8 @@ def parse_vdj_contigs(files: list[tuple]) -> pd.DataFrame:
         required = {"barcode", "chain", "cdr3_nt"}
         missing = required - set(df.columns)
         if missing:
-            raise ValueError(f"{path}: colonne mancanti nel CSV VDJ: {sorted(missing)}")
+            raise ValueError(_t(f"{path}: colonne mancanti nel CSV VDJ: {sorted(missing)}",
+                                f"{path}: columns missing in the VDJ CSV: {sorted(missing)}"))
         df = df[df.chain.isin(["TRA", "TRB"])]
         df = df[df.cdr3_nt.notna() & (df.cdr3_nt.astype(str) != "None")]
         df = df.assign(patient=patient, compartment=compartment, library=library,
@@ -185,12 +210,18 @@ def _duplicate_key_error(obs: pd.DataFrame) -> None:
     dup = obs.duplicated(_KEY, keep=False)
     if dup.any():
         ex = obs.loc[dup, _KEY].head(3).to_dict(orient="records")
-        raise ValueError(
+        lib = (obs["library"] != "").any()
+        raise ValueError(_t(
             f"{int(dup.sum())} righe dei metadati condividono paziente, compartimento"
-            + (", libreria" if (obs["library"] != "").any() else "") + f" e barcode (es. {ex}): "
+            + (", libreria" if lib else "") + f" e barcode (es. {ex}): "
             "il TCR non può essere attribuito a una sola cellula. Succede con più librerie per la "
             "stessa coppia paziente-compartimento: indica la colonna libreria (--library-col) e la "
-            "colonna 'library' nel manifest VDJ.")
+            "colonna 'library' nel manifest VDJ.",
+            f"{int(dup.sum())} metadata rows share patient, compartment"
+            + (", library" if lib else "") + f" and barcode (e.g. {ex}): "
+            "the TCR cannot be assigned to a single cell. This happens with several libraries for the "
+            "same patient-compartment pair: give the library column (--library-col) and the 'library' "
+            "column in the VDJ manifest."))
 
 
 def match_barcodes(obs: pd.DataFrame, clones: pd.DataFrame,
@@ -218,24 +249,34 @@ def match_barcodes(obs: pd.DataFrame, clones: pd.DataFrame,
         n_final, f_final = n_norm, f_norm
     else:
         n_final, f_final = n_raw, f_raw
-    sentence = (f"Barcode VDJ (cellule con TRB) ritrovati nei metadati per paziente, compartimento e "
-                f"barcode: {n_final:,}/{len(clones):,} ({f_final:.1%}).")
+    sentence = _t(f"Barcode VDJ (cellule con TRB) ritrovati nei metadati per paziente, compartimento e "
+                  f"barcode: {n_final:,}/{len(clones):,} ({f_final:.1%}).",
+                  f"VDJ barcodes (cells with TRB) found in the metadata by patient, compartment and "
+                  f"barcode: {n_final:,}/{len(clones):,} ({f_final:.1%}).")
     if suffixes:
         n_v = int(clones["barcode"].astype(str).str.contains(_SUFFIX_RE).sum())
         n_o = int(obs["barcode"].astype(str).str.contains(_SUFFIX_RE).sum())
-        sentence += (f" Normalizzato il suffisso {', '.join(suffixes)}: rimosso da {n_v:,} barcode VDJ e da "
-                     f"{n_o:,} barcode dei metadati (prima della normalizzazione: {f_raw:.1%}).")
+        sentence += _t(f" Normalizzato il suffisso {', '.join(suffixes)}: rimosso da {n_v:,} barcode VDJ e da "
+                       f"{n_o:,} barcode dei metadati (prima della normalizzazione: {f_raw:.1%}).",
+                       f" Normalised the suffix {', '.join(suffixes)}: removed from {n_v:,} VDJ barcodes and "
+                       f"from {n_o:,} metadata barcodes (before normalisation: {f_raw:.1%}).")
     elif f_norm > f_raw and collisions:
-        sentence += (" La rimozione del suffisso -N avrebbe aumentato il match ma avrebbe fuso barcode "
-                     "diversi: non applicata.")
+        sentence += _t(" La rimozione del suffisso -N avrebbe aumentato il match ma avrebbe fuso barcode "
+                       "diversi: non applicata.",
+                       " Removing the -N suffix would have increased the match but would have merged "
+                       "different barcodes: not applied.")
     if f_final < min_fraction:
         ex_v = clones["barcode"].astype(str).head(3).tolist()
         ex_o = obs["barcode"].astype(str).head(3).tolist()
-        raise ValueError(
+        raise ValueError(_t(
             f"solo il {f_final:.1%} dei barcode VDJ è stato ritrovato nei metadati (soglia "
             f"{min_fraction:.0%}), anche dopo l'eventuale normalizzazione del suffisso -N. Esempi "
             f"VDJ: {ex_v}; esempi metadati: {ex_o}. Controlla che paziente e compartimento del "
-            f"manifest coincidano con quelli dell'AnnData e che i barcode abbiano lo stesso formato.")
+            f"manifest coincidano con quelli dell'AnnData e che i barcode abbiano lo stesso formato.",
+            f"only {f_final:.1%} of the VDJ barcodes were found in the metadata (threshold "
+            f"{min_fraction:.0%}), even after the possible normalisation of the -N suffix. VDJ "
+            f"examples: {ex_v}; metadata examples: {ex_o}. Check that patient and compartment in the "
+            f"manifest match those of the AnnData and that the barcodes have the same format."))
     return used_obs, used_clones, BarcodeMatch(len(clones), n_final, f_final, suffixes, sentence)
 
 
@@ -330,7 +371,8 @@ def _summarize_discordance(pw: pd.DataFrame, min_patients_for_ci: int) -> Discor
         return DiscordanceResult(n_pairs=0, n_patients=0, mean_excess=float("nan"),
                                  ci_low=float("nan"), ci_high=float("nan"), sufficient=False,
                                  by_compartment_pair=pd.DataFrame(), equal_weights=None,
-                                 reason="nessuna coppia clone-compartimenti comparabile")
+                                 reason=_t("nessuna coppia clone-compartimenti comparabile",
+                                           "no comparable clone-compartment pair"))
     overall = cluster_t_interval(pw["excess"].values, pw["patient"].values, min_patients_for_ci)
     equal = cluster_t_interval(pw["excess_equal"].values, pw["patient"].values, min_patients_for_ci)
     rows = []
@@ -352,11 +394,15 @@ def _summarize_discordance(pw: pd.DataFrame, min_patients_for_ci: int) -> Discor
 def _check_counts(values: np.ndarray, what: str) -> None:
     """Errore se i valori non sono conteggi grezzi (negativi o non interi)."""
     if values.size and (values < 0).any():
-        raise ValueError(f"{what}: valori negativi; servono conteggi grezzi (interi >= 0)")
+        raise ValueError(_t(f"{what}: valori negativi; servono conteggi grezzi (interi >= 0)",
+                            f"{what}: negative values; raw counts are needed (integers >= 0)"))
     if values.size and not np.allclose(values, np.round(values)):
-        raise ValueError(f"{what}: valori non interi (dati normalizzati o log-trasformati?); la "
-                         "positività ai marcatori va calcolata sui conteggi grezzi. Usa il layer dei "
-                         "conteggi (es. adata.layers['counts']) come adata.X.")
+        raise ValueError(_t(f"{what}: valori non interi (dati normalizzati o log-trasformati?); la "
+                            "positività ai marcatori va calcolata sui conteggi grezzi. Usa il layer dei "
+                            "conteggi (es. adata.layers['counts']) come adata.X.",
+                            f"{what}: non-integer values (normalised or log-transformed data?); marker "
+                            "positivity must be computed on raw counts. Use the counts layer (e.g. "
+                            "adata.layers['counts']) as adata.X."))
 
 
 def validate_marker_map(marker_map) -> dict[str, list[str]]:
@@ -367,8 +413,10 @@ def validate_marker_map(marker_map) -> dict[str, list[str]]:
           and all(isinstance(k, str) and isinstance(v, list) and v and all(isinstance(g, str) for g in v)
                   for k, v in marker_map.items()))
     if not ok:
-        raise ValueError('la mappa dei marcatori deve essere un JSON {"etichetta": ["gene1", "gene2"]}, '
-                         'con almeno un gene (stringa) per etichetta')
+        raise ValueError(_t('la mappa dei marcatori deve essere un JSON {"etichetta": ["gene1", "gene2"]}, '
+                            'con almeno un gene (stringa) per etichetta',
+                            'the marker map must be a JSON {"label": ["gene1", "gene2"]}, with at least one '
+                            'gene (string) per label'))
     return marker_map
 
 
@@ -393,15 +441,19 @@ def compute_marker_positivity(
         idx = [gene_to_idx[g] for g in genes if g in gene_to_idx]
         missing = [g for g in genes if g not in gene_to_idx]
         if not idx:
-            where = f"nella colonna '{gene_col}' di adata.var" if gene_col else "in adata.var_names"
-            raise ValueError(f"nessun gene marcatore di '{label}' trovato {where}: {missing} (nomi dei geni "
-                             f"in un altro formato, es. ID Ensembl contro simboli? indica la colonna dei "
-                             f"simboli con gene_col / --gene-col)")
+            where = (_t(f"nella colonna '{gene_col}' di adata.var", f"in column '{gene_col}' of adata.var")
+                     if gene_col else "in adata.var_names")
+            raise ValueError(_t(f"nessun gene marcatore di '{label}' trovato {where}: {missing} (nomi dei geni "
+                                f"in un altro formato, es. ID Ensembl contro simboli? indica la colonna dei "
+                                f"simboli con gene_col / --gene-col)",
+                                f"no marker gene of '{label}' found {where}: {missing} (gene names in another "
+                                f"format, e.g. Ensembl IDs vs symbols? give the symbol column with gene_col / "
+                                f"--gene-col)"))
         if missing:
             warnings.warn(f"geni marcatori non trovati per '{label}': {missing}", stacklevel=2)
         sub = X[:, idx]
         sub = sub.toarray() if sp.issparse(sub) else np.asarray(sub)
-        _check_counts(sub, f"geni marcatori di '{label}'")
+        _check_counts(sub, _t(f"geni marcatori di '{label}'", f"marker genes of '{label}'"))
         out[f"pos_{label}"] = (sub > 0).any(axis=1)
     return pd.DataFrame(out, index=adata.obs_names)
 
@@ -557,7 +609,8 @@ def _majority_error(labels: pd.Series, identity: str, tie_rule: str = TIE_RULE_D
     ``tie_rule="exclude"``, 1 con ``"error"``, 0 con ``"correct"``. Non dipende dall'ordine delle
     righe."""
     if tie_rule not in TIE_RULES:
-        raise ValueError(f"tie_rule deve essere uno fra {sorted(TIE_RULES)}, non '{tie_rule}'")
+        raise ValueError(_t(f"tie_rule deve essere uno fra {sorted(TIE_RULES)}, non '{tie_rule}'",
+                            f"tie_rule must be one of {sorted(TIE_RULES)}, not '{tie_rule}'"))
     vc = labels.astype(str).value_counts()
     top = vc.index[vc.values == vc.values.max()]
     if len(top) == 1:
@@ -590,6 +643,8 @@ def clone_level_units(
     - Pareggi dell'etichetta di maggioranza: ``tie_rule`` (vedi ``_majority_error``), stessa regola
       di pdac-ml: esclusi per default, contati come errore o come corretti come sensibilità. Le
       unità in pareggio restano nella tabella con ``tie=True`` (errore NaN se escluse).
+    Colonne descrittive (non entrano nei calcoli): ``reference_identity``, ``majority_label``
+    («pareggio» se non definita) e ``n_cells``.
     """
     x = cells if error_labels is None else cells[cells["celltype"].isin(list(marker_labels) + list(error_labels))]
     x = x.copy()
@@ -601,17 +656,22 @@ def clone_level_units(
             taken |= x[col].values
     ref = assign_reference_identity(x, marker_labels, reference_compartment=reference_compartment,
                                     min_cells=min_cells, min_margin=min_margin)
+    cols = ["patient", "clone", "compartment", "error", "tie", "reference_identity", "majority_label", "n_cells"]
     if ref.empty:
-        return pd.DataFrame(columns=["patient", "clone", "compartment", "error", "tie"])
+        return pd.DataFrame(columns=cols)
     t = x[x["compartment"] != reference_compartment].merge(ref[["patient", "clone_id", "reference_identity"]],
                                                             on=["patient", "clone_id"])
     rows = []
     for (pat, clone, comp), g in t.groupby(["patient", "clone_id", "compartment"], observed=True):
         if len(g) < min_cells:
             continue
-        err, tie = _majority_error(g["celltype"], str(g["reference_identity"].iloc[0]), tie_rule)
-        rows.append({"patient": pat, "clone": clone, "compartment": comp, "error": err, "tie": tie})
-    return pd.DataFrame(rows, columns=["patient", "clone", "compartment", "error", "tie"])
+        identity = str(g["reference_identity"].iloc[0])
+        err, tie = _majority_error(g["celltype"], identity, tie_rule)
+        vc = g["celltype"].astype(str).value_counts()
+        majority = "pareggio" if tie else str(vc.index[0])
+        rows.append({"patient": pat, "clone": clone, "compartment": comp, "error": err, "tie": tie,
+                     "reference_identity": identity, "majority_label": majority, "n_cells": int(len(g))})
+    return pd.DataFrame(rows, columns=cols)
 
 
 def _summarize_units(units: pd.DataFrame, min_patients_for_ci: int) -> dict[str, ClusterInterval]:
@@ -630,15 +690,19 @@ def convention_definition(name: str, error_labels: list[str] | None = None,
                           tie_rule: str = TIE_RULE_DEFAULT) -> str:
     """Definizione leggibile di una convenzione del tasso d'errore, con i parametri usati."""
     if name == "cell":
-        return ("per cellula: ogni cellula giudicata è un'unità; etichette fuori dalla mappa "
-                "dei marcatori escluse")
-    labels = ("tutte, anche non T (es. mieloidi, B)" if error_labels is None
-              else (", ".join(error_labels) or "nessuna"))
-    prio = ("positività non esclusiva" if not marker_priority else
-            "positività esclusiva in ordine " + " > ".join(marker_priority))
-    return (f"per clone: un'unità per coppia clone-compartimento con almeno {min_cells} cellule, "
-            f"etichetta di maggioranza (pareggi della maggioranza: {TIE_RULES[tie_rule]}); etichette "
-            f"fuori mappa contate come errore (etichette ammesse fuori mappa: {labels}); {prio}")
+        return _t("per cellula: ogni cellula giudicata è un'unità; etichette fuori dalla mappa "
+                  "dei marcatori escluse",
+                  "per cell: each judged cell is a unit; labels outside the marker map excluded")
+    labels = (_t("tutte, anche non T (es. mieloidi, B)", "all, including non-T (e.g. myeloid, B)")
+              if error_labels is None else (", ".join(error_labels) or _t("nessuna", "none")))
+    prio = (_t("positività non esclusiva", "non-exclusive positivity") if not marker_priority else
+            _t("positività esclusiva in ordine ", "exclusive positivity in order ") + " > ".join(marker_priority))
+    return _t(f"per clone: un'unità per coppia clone-compartimento con almeno {min_cells} cellule, "
+              f"etichetta di maggioranza (pareggi della maggioranza: {TIE_RULES[tie_rule]}); etichette "
+              f"fuori mappa contate come errore (etichette ammesse fuori mappa: {labels}); {prio}",
+              f"per clone: one unit per clone-compartment pair with at least {min_cells} cells, majority "
+              f"label (majority ties: {TIE_RULES_EN[tie_rule]}); labels outside the map counted as errors "
+              f"(allowed labels outside the map: {labels}); {prio}")
 
 
 # --------------------------------------------------------------------------- #
@@ -691,15 +755,20 @@ def export_audited(adata: ad.AnnData, result: TcrValidationResult,
     vengono sovrascritte (errore se una colonna di flag esiste già). Gli obs_names devono essere
     unici: il CSV identifica le cellule per nome."""
     if result.cell_flags is None:
-        raise ValueError("nessun flag da esportare: servono marker_map e reference_compartment")
+        raise ValueError(_t("nessun flag da esportare: servono marker_map e reference_compartment",
+                            "no flags to export: marker_map and reference_compartment are needed"))
     if not adata.obs_names.is_unique:
-        raise ValueError("adata.obs_names non sono unici: il CSV dei flag non identificherebbe le "
-                         "cellule. Rendili unici (es. adata.obs_names_make_unique()) prima dell'export.")
+        raise ValueError(_t("adata.obs_names non sono unici: il CSV dei flag non identificherebbe le "
+                            "cellule. Rendili unici (es. adata.obs_names_make_unique()) prima dell'export.",
+                            "adata.obs_names are not unique: the flag CSV would not identify the cells. Make "
+                            "them unique (e.g. adata.obs_names_make_unique()) before exporting."))
     clash = [c for c in FLAG_COLUMNS if c in adata.obs.columns]
     if clash:
-        raise ValueError(f"adata.obs contiene già le colonne {clash}: non vengono sovrascritte")
+        raise ValueError(_t(f"adata.obs contiene già le colonne {clash}: non vengono sovrascritte",
+                            f"adata.obs already contains the columns {clash}: they are not overwritten"))
     if list(result.cell_flags.index) != list(adata.obs_names):
-        raise ValueError("i flag non corrispondono alle righe di questo AnnData")
+        raise ValueError(_t("i flag non corrispondono alle righe di questo AnnData",
+                            "the flags do not match the rows of this AnnData"))
     out_prefix = Path(out_prefix)
     out_prefix.parent.mkdir(parents=True, exist_ok=True)
     h5ad_path = out_prefix.with_name(out_prefix.name + "_audited.h5ad")
@@ -713,6 +782,23 @@ def export_audited(adata: ad.AnnData, result: TcrValidationResult,
     copy.write_h5ad(h5ad_path, compression="gzip")
     result.cell_flags.to_csv(csv_path, index_label="obs_name")
     return h5ad_path, csv_path
+
+
+def export_clone_units(result: TcrValidationResult, out_prefix: str | Path) -> Path:
+    """Scrive ``<prefisso>_audit_clones.csv``: una riga per unità clone-compartimento della convenzione
+    per clone, con identità di riferimento, etichetta di maggioranza, numero di cellule, errore
+    (1 = etichetta di maggioranza diversa dall'identità, vuoto = pareggio escluso) e pareggio. È
+    l'elenco dei cloni segnalati, ordinato per paziente, compartimento e clone."""
+    if result.clone_units is None:
+        raise ValueError(_t("nessuna unità per clone da esportare: servono marker_map, reference_compartment "
+                            "e la convenzione 'clone' o 'both'",
+                            "no per-clone units to export: marker_map, reference_compartment and the 'clone' "
+                            "or 'both' convention are needed"))
+    out_prefix = Path(out_prefix)
+    out_prefix.parent.mkdir(parents=True, exist_ok=True)
+    path = out_prefix.with_name(out_prefix.name + "_audit_clones.csv")
+    result.clone_units.sort_values(["patient", "compartment", "clone"]).to_csv(path, index=False)
+    return path
 
 
 # --------------------------------------------------------------------------- #
@@ -736,44 +822,70 @@ class TcrValidationResult:
     # Esito del controllo del match dei barcode VDJ <-> metadati.
     barcode_match: BarcodeMatch | None = None
     min_patients_for_ci: int = MIN_PATIENTS_FOR_CI_DEFAULT
+    # Unità della convenzione per clone (una riga per clone-compartimento giudicato), per l'export
+    # dell'elenco dei cloni segnalati. None se la convenzione per clone non è stata calcolata.
+    clone_units: pd.DataFrame | None = None
+    # Origine dei cloni: "vdj" (file Cell Ranger + manifest) oppure "obs:<colonna>" (clone già definito).
+    clone_source: str = "vdj"
 
 
 def _fmt_ci(res: ClusterInterval, signed: bool = False) -> str:
     """IC95% in testo, con il segno se ``signed``."""
     f = "+.3f" if signed else ".3f"
-    return f"IC95% [{res.ci_low:{f}}, {res.ci_high:{f}}]"
+    return _t("IC95%", "95% CI") + f" [{res.ci_low:{f}}, {res.ci_high:{f}}]"
 
 
-def _discordance_narrative(d: DiscordanceResult, min_patients_for_ci: int) -> str:
-    """Frase sull'eccesso di discordanza: stima, IC95%, lettura del risultato e sensibilità a pesi uguali."""
+def _discordance_narrative(d: DiscordanceResult, min_patients_for_ci: int, clone_def: str | None = None) -> str:
+    """Frase sull'eccesso di discordanza: stima, IC95%, lettura del risultato e sensibilità a pesi uguali.
+    ``clone_def`` descrive la definizione di clone usata (default: stessa CDR3 della catena TRB)."""
+    if clone_def is None:
+        clone_def = _t("stessa sequenza CDR3 della catena TRB", "same CDR3 sequence of the TRB chain")
     if not d.sufficient and d.n_patients < min_patients_for_ci:
-        return (f"Eccesso di discordanza: intervallo non prodotto ({d.n_patients} pazienti "
-                f"contribuiscono cloni comparabili, ne servono almeno {min_patients_for_ci}; "
-                f"numerosità insufficiente).")
+        return _t(f"Eccesso di discordanza: intervallo non prodotto ({d.n_patients} pazienti "
+                  f"contribuiscono cloni comparabili, ne servono almeno {min_patients_for_ci}; "
+                  f"numerosità insufficiente).",
+                  f"Discordance excess: interval not produced ({d.n_patients} patients contribute "
+                  f"comparable clones, at least {min_patients_for_ci} are needed; sample size insufficient).")
     if not d.sufficient:
-        return (f"Eccesso di discordanza: {d.mean_excess:+.3f} su {d.n_pairs:,} coppie da {d.n_patients} "
-                f"pazienti; intervallo non prodotto ({d.reason}).")
+        return _t(f"Eccesso di discordanza: {d.mean_excess:+.3f} su {d.n_pairs:,} coppie da {d.n_patients} "
+                  f"pazienti; intervallo non prodotto ({d.reason}).",
+                  f"Discordance excess: {d.mean_excess:+.3f} over {d.n_pairs:,} pairs from {d.n_patients} "
+                  f"patients; interval not produced ({d.reason}).")
     if d.ci_low > 0:
-        esito = ("l'intervallo è interamente sopra lo zero: entro lo stesso clone le etichette "
-                 "differiscono fra compartimenti più che entro un compartimento. È compatibile con "
-                 "un errore di annotazione, ma anche con le eccezioni biologiche elencate fra le "
-                 "ipotesi")
+        esito = _t("l'intervallo è interamente sopra lo zero: entro lo stesso clone le etichette "
+                   "differiscono fra compartimenti più che entro un compartimento. È compatibile con "
+                   "un errore di annotazione, ma anche con le eccezioni biologiche elencate fra le "
+                   "ipotesi",
+                   "the interval is entirely above zero: within the same clone the labels differ between "
+                   "compartments more than within a compartment. This is compatible with an annotation "
+                   "error, but also with the biological exceptions listed among the assumptions")
     elif d.ci_high < 0:
-        esito = ("l'intervallo è interamente sotto lo zero (direzione NEGATIVA). Con compartimenti di "
-                 "dimensioni molto diverse lo stimatore pesato può avere valore atteso negativo anche "
-                 "quando le etichette differiscono davvero: un valore negativo non indica assenza di "
-                 "errori. Va letto con la sensibilità a pesi uguali")
+        esito = _t("l'intervallo è interamente sotto lo zero (direzione NEGATIVA). Con compartimenti di "
+                   "dimensioni molto diverse lo stimatore pesato può avere valore atteso negativo anche "
+                   "quando le etichette differiscono davvero: un valore negativo non indica assenza di "
+                   "errori. Va letto con la sensibilità a pesi uguali",
+                   "the interval is entirely below zero (NEGATIVE direction). With compartments of very "
+                   "different sizes the weighted estimator can have a negative expected value even when the "
+                   "labels truly differ: a negative value does not indicate an absence of errors. Read it "
+                   "with the equal-weight sensitivity")
     else:
-        esito = "l'intervallo include lo zero: nessun eccesso rilevato rispetto al rumore entro compartimento"
-    text = (f"Le cellule dello stesso clone T (stessa sequenza CDR3 della catena TRB) ricevono etichette "
-            f"diverse fra compartimenti con un eccesso di discordanza di {d.mean_excess:+.3f} "
-            f"(IC95% [{d.ci_low:+.3f}, {d.ci_high:+.3f}], "
-            f"su {d.n_pairs:,} coppie clone-compartimenti da {d.n_patients} pazienti) rispetto al "
-            f"rumore entro lo stesso compartimento: {esito}.")
+        esito = _t("l'intervallo include lo zero: nessun eccesso rilevato rispetto al rumore entro compartimento",
+                   "the interval includes zero: no excess detected relative to the within-compartment noise")
+    text = _t(f"Le cellule dello stesso clone T ({clone_def}) ricevono etichette "
+              f"diverse fra compartimenti con un eccesso di discordanza di {d.mean_excess:+.3f} "
+              f"(IC95% [{d.ci_low:+.3f}, {d.ci_high:+.3f}], "
+              f"su {d.n_pairs:,} coppie clone-compartimenti da {d.n_patients} pazienti) rispetto al "
+              f"rumore entro lo stesso compartimento: {esito}.",
+              f"Cells of the same T-cell clone ({clone_def}) receive different labels across compartments "
+              f"with a discordance excess of {d.mean_excess:+.3f} (95% CI [{d.ci_low:+.3f}, {d.ci_high:+.3f}], "
+              f"over {d.n_pairs:,} clone-compartment pairs from {d.n_patients} patients) relative to the "
+              f"noise within the same compartment: {esito}.")
     e = d.equal_weights
     if e is not None:
-        ci = _fmt_ci(e, True) if e.sufficient else f"intervallo non prodotto ({e.reason})"
-        text += f" Sensibilità a pesi uguali (valore atteso ½‖pA − pB‖² ≥ 0): {e.mean:+.3f} ({ci})."
+        ci = _fmt_ci(e, True) if e.sufficient else _t(f"intervallo non prodotto ({e.reason})",
+                                                     f"interval not produced ({e.reason})")
+        text += _t(f" Sensibilità a pesi uguali (valore atteso ½‖pA − pB‖² ≥ 0): {e.mean:+.3f} ({ci}).",
+                   f" Equal-weight sensitivity (expected value ½‖pA − pB‖² ≥ 0): {e.mean:+.3f} ({ci}).")
     return text
 
 
@@ -783,33 +895,42 @@ def _conventions_narrative(conv: dict[str, ConventionResult] | None, reference_c
     se non ci sono convenzioni."""
     if not conv:
         return ""
-    parts = [f" Tasso d'errore dell'annotazione rispetto all'identità clonale dai marcatori "
-             f"(riferimento: compartimento '{reference_compartment}'), secondo "
-             f"{len(conv)} convenzion{'i' if len(conv) > 1 else 'e'} dichiarat{'e' if len(conv) > 1 else 'a'}:"]
+    many = len(conv) > 1
+    parts = [_t(f" Tasso d'errore dell'annotazione rispetto all'identità clonale dai marcatori "
+                f"(riferimento: compartimento '{reference_compartment}'), secondo "
+                f"{len(conv)} convenzion{'i' if many else 'e'} dichiarat{'e' if many else 'a'}:",
+                f" Annotation error rate relative to the clonal identity from markers "
+                f"(reference: compartment '{reference_compartment}'), according to "
+                f"{len(conv)} declared convention{'s' if many else ''}:")]
     for c in conv.values():
         parts.append(f" [{c.name}] {c.definition} --")
         if not c.by_compartment:
-            parts.append(" nessuna unità valutabile.")
+            parts.append(_t(" nessuna unità valutabile.", " no evaluable unit."))
         for comp, res in c.by_compartment.items():
             ties = (c.n_ties or {}).get(comp)
-            units = f"{res.n_obs} unità" + (f"; unità in pareggio: {ties}" if ties is not None else "")
+            units = _t(f"{res.n_obs} unità", f"{res.n_obs} units") + (
+                _t(f"; unità in pareggio: {ties}", f"; tied units: {ties}") if ties is not None else "")
             if not res.sufficient:
-                parts.append(f" '{comp}': {res.mean:.3f}, IC non prodotto ({res.reason}; {units}).")
+                parts.append(_t(f" '{comp}': {res.mean:.3f}, IC non prodotto ({res.reason}; {units}).",
+                                f" '{comp}': {res.mean:.3f}, CI not produced ({res.reason}; {units})."))
             else:
-                parts.append(f" '{comp}': {res.mean:.3f} ({_fmt_ci(res)}, {res.n_groups} pazienti, {units}).")
+                parts.append(_t(f" '{comp}': {res.mean:.3f} ({_fmt_ci(res)}, {res.n_groups} pazienti, {units}).",
+                                f" '{comp}': {res.mean:.3f} ({_fmt_ci(res)}, {res.n_groups} patients, {units})."))
         for (a, b), (res, n_cl) in c.paired_differences.items():
-            ci = _fmt_ci(res, True) if res.sufficient else f"IC non prodotto ({res.reason})"
-            parts.append(f" Differenza '{a}' - '{b}' sugli stessi cloni: {res.mean:+.3f}, {ci}, {n_cl} cloni.")
+            ci = _fmt_ci(res, True) if res.sufficient else _t(f"IC non prodotto ({res.reason})",
+                                                             f"CI not produced ({res.reason})")
+            parts.append(_t(f" Differenza '{a}' - '{b}' sugli stessi cloni: {res.mean:+.3f}, {ci}, {n_cl} cloni.",
+                            f" Difference '{a}' - '{b}' on the same clones: {res.mean:+.3f}, {ci}, {n_cl} clones."))
     return "".join(parts)
 
 
 def run_tcr_validation(
     adata: ad.AnnData,
-    contigs: pd.DataFrame,
+    contigs: pd.DataFrame | None,
     patient_col: str,
     compartment_col: str,
     celltype_col: str,
-    barcode_col: str,
+    barcode_col: str | None,
     min_cells_per_group: int = MIN_CELLS_DEFAULT,
     min_patients_for_ci: int = MIN_PATIENTS_FOR_CI_DEFAULT,
     marker_map: dict[str, list[str]] | None = None,
@@ -821,8 +942,14 @@ def run_tcr_validation(
     library_col: str | None = None,
     compartment_order: list[str] | None = None,
     tie_rule: str = TIE_RULE_DEFAULT,
+    clone_col: str | None = None,
 ) -> TcrValidationResult:
     """Esegue il Modulo B. ``contigs`` è l'output di ``parse_vdj_contigs``.
+
+    In alternativa ai file VDJ, ``clone_col`` indica una colonna di adata.obs con un clone già
+    definito per cellula (per esempio ``clone_id`` di scirpy); le cellule senza valore sono escluse
+    e ``contigs`` e ``barcode_col`` devono essere None. Un clone è sempre inteso entro paziente:
+    lo stesso identificativo in due pazienti indica due cloni diversi.
 
     ``marker_map`` e ``reference_compartment`` sono opzionali: se entrambi forniti, viene
     calcolato anche il tasso d'errore per compartimento via marcatori canonici, secondo
@@ -833,33 +960,48 @@ def run_tcr_validation(
     pareggi dell'etichetta di maggioranza nella convenzione per clone (``TIE_RULES``).
     """
     if tie_rule not in TIE_RULES:
-        raise ValueError(f"tie_rule deve essere uno fra {sorted(TIE_RULES)}, non '{tie_rule}'")
+        raise ValueError(_t(f"tie_rule deve essere uno fra {sorted(TIE_RULES)}, non '{tie_rule}'",
+                            f"tie_rule must be one of {sorted(TIE_RULES)}, not '{tie_rule}'"))
     if convention not in ("cell", "clone", "both"):
-        raise ValueError(f"convention deve essere cell, clone o both, non '{convention}'")
+        raise ValueError(_t(f"convention deve essere cell, clone o both, non '{convention}'",
+                            f"convention must be cell, clone or both, not '{convention}'"))
     if bool(marker_map) != bool(reference_compartment):
-        raise ValueError("marker_map e reference_compartment vanno indicati insieme")
+        raise ValueError(_t("marker_map e reference_compartment vanno indicati insieme",
+                            "marker_map and reference_compartment must be given together"))
     if marker_map:
         validate_marker_map(marker_map)
-    cols = [patient_col, compartment_col, celltype_col, barcode_col] + ([library_col] if library_col else [])
+    if clone_col is not None and (contigs is not None or barcode_col is not None):
+        raise ValueError(_t("indica i file VDJ (contigs e barcode_col) oppure clone_col, non entrambi",
+                            "give the VDJ files (contigs and barcode_col) or clone_col, not both"))
+    if clone_col is None and (contigs is None or barcode_col is None):
+        raise ValueError(_t("servono i file VDJ (contigs) e la colonna dei barcode, oppure clone_col",
+                            "the VDJ files (contigs) and the barcode column are needed, or clone_col"))
+    cols = ([patient_col, compartment_col, celltype_col] + ([barcode_col] if barcode_col else [])
+            + ([library_col] if library_col else []) + ([clone_col] if clone_col else []))
     missing = [c for c in dict.fromkeys(cols) if c not in adata.obs.columns]
     if missing:
-        raise ValueError(f"colonne non trovate in adata.obs: {missing}")
-    if "library" not in contigs.columns:
-        contigs = contigs.assign(library="")
-    has_lib = (contigs["library"].astype(str) != "").any()
-    if has_lib and not library_col:
-        raise ValueError("il manifest VDJ indica le librerie: indica anche la colonna libreria dei "
-                         "metadati (--library-col)")
-    if library_col and not has_lib:
-        raise ValueError("è indicata la colonna libreria dei metadati ma il manifest VDJ non ha la "
-                         "colonna 'library'")
-    clones = build_clonotypes(contigs)
+        raise ValueError(_t(f"colonne non trovate in adata.obs: {missing}", f"columns not found in adata.obs: {missing}"))
+    if clone_col is None:
+        if "library" not in contigs.columns:
+            contigs = contigs.assign(library="")
+        has_lib = (contigs["library"].astype(str) != "").any()
+        if has_lib and not library_col:
+            raise ValueError(_t("il manifest VDJ indica le librerie: indica anche la colonna libreria dei "
+                                "metadati (--library-col)",
+                                "the VDJ manifest gives libraries: also give the library column of the "
+                                "metadata (--library-col)"))
+        if library_col and not has_lib:
+            raise ValueError(_t("è indicata la colonna libreria dei metadati ma il manifest VDJ non ha la "
+                                "colonna 'library'",
+                                "the library column of the metadata is given but the VDJ manifest has no "
+                                "'library' column"))
+        clones = build_clonotypes(contigs)
 
     obs = pd.DataFrame({
         "patient": adata.obs[patient_col].astype(str).values,
         "compartment": adata.obs[compartment_col].astype(str).values,
         "celltype": adata.obs[celltype_col].astype(str).values,
-        "barcode": adata.obs[barcode_col].astype(str).values,
+        "barcode": adata.obs[barcode_col].astype(str).values if barcode_col else "",
         "library": adata.obs[library_col].astype(str).values if library_col else "",
     })
     # Posizione di riga originale: serve solo a riscrivere i flag per cellula sulle righe
@@ -870,21 +1012,29 @@ def run_tcr_validation(
     if marker_map:
         absent = [k for k in marker_map if k not in labels_present]
         if absent:
-            raise ValueError(f"etichette della mappa dei marcatori non presenti nella colonna '{celltype_col}': "
-                             f"{absent} (etichette presenti: {shown}). Le chiavi della mappa devono essere "
-                             f"scritte come le etichette dei dati.")
+            raise ValueError(_t(f"etichette della mappa dei marcatori non presenti nella colonna '{celltype_col}': "
+                                f"{absent} (etichette presenti: {shown}). Le chiavi della mappa devono essere "
+                                f"scritte come le etichette dei dati.",
+                                f"marker-map labels not present in column '{celltype_col}': {absent} (labels "
+                                f"present: {shown}). The keys of the map must be written as the labels in the data."))
     absent = [x for x in (clone_error_labels or []) if x not in labels_present]
     if absent:
-        raise ValueError(f"etichette di clone_error_labels non presenti nella colonna '{celltype_col}': {absent} "
-                         f"(etichette presenti: {shown})")
+        raise ValueError(_t(f"etichette di clone_error_labels non presenti nella colonna '{celltype_col}': {absent} "
+                            f"(etichette presenti: {shown})",
+                            f"clone_error_labels not present in column '{celltype_col}': {absent} "
+                            f"(labels present: {shown})"))
     absent = [x for x in (clone_marker_priority or []) if x not in (marker_map or {})]
     if absent:
-        raise ValueError(f"etichette di clone_marker_priority che non sono chiavi della mappa dei marcatori: "
-                         f"{absent} (chiavi: {list(marker_map or {})})")
+        raise ValueError(_t(f"etichette di clone_marker_priority che non sono chiavi della mappa dei marcatori: "
+                            f"{absent} (chiavi: {list(marker_map or {})})",
+                            f"clone_marker_priority labels that are not keys of the marker map: "
+                            f"{absent} (keys: {list(marker_map or {})})"))
     if reference_compartment and reference_compartment not in set(obs["compartment"]):
         present = ", ".join(sorted(set(obs["compartment"]))[:10])
-        raise ValueError(f"il compartimento di riferimento '{reference_compartment}' non compare nella "
-                         f"colonna '{compartment_col}' (compartimenti presenti: {present})")
+        raise ValueError(_t(f"il compartimento di riferimento '{reference_compartment}' non compare nella "
+                            f"colonna '{compartment_col}' (compartimenti presenti: {present})",
+                            f"the reference compartment '{reference_compartment}' does not appear in column "
+                            f"'{compartment_col}' (compartments present: {present})"))
 
     # Le colonne pos_<etichetta> vengono allineate per POSIZIONE (stessa riga di adata.obs), non
     # per join sul barcode: il barcode 10x da solo NON è univoco a livello globale (si ripete fra
@@ -893,19 +1043,26 @@ def run_tcr_validation(
         pos_df = compute_marker_positivity(adata, marker_map, gene_col=gene_col).reset_index(drop=True)
         obs = pd.concat([obs, pos_df], axis=1)
 
-    obs, clones, bmatch = match_barcodes(obs, clones)
-    cells = obs.merge(clones, on=_KEY, how="inner")
+    if clone_col is None:
+        obs, clones, bmatch = match_barcodes(obs, clones)
+        cells = obs.merge(clones, on=_KEY, how="inner")
+    else:
+        cid = adata.obs[clone_col]
+        valid = cid.notna().values & ~cid.astype(str).str.strip().isin(["", "nan", "None", "NA"]).values
+        cells = obs[valid].assign(clone_id=cid.astype(str).values[valid]).reset_index(drop=True)
+        bmatch = None
     if cells.empty:
-        raise ValueError(
+        raise ValueError(_t(
             "nessuna cellula con TCR rilevato corrisponde ai metadati forniti: controlla che "
-            "paziente/compartimento/barcode combacino fra AnnData e file VDJ"
-        )
+            "paziente/compartimento/barcode combacino fra AnnData e file VDJ",
+            "no cell with a detected TCR matches the given metadata: check that patient/compartment/barcode "
+            "match between AnnData and VDJ files"))
 
     pw = pairwise_excess_discordance(cells, min_cells=min_cells_per_group)
     discordance = _summarize_discordance(pw, min_patients_for_ci)
 
     marker_error = None
-    flags, coverage, conventions = None, None, None
+    flags, coverage, conventions, clone_units = None, None, None, None
     if marker_map and reference_compartment:
         labels = list(marker_map)
         ref_identity = assign_reference_identity(cells, labels, reference_compartment=reference_compartment)
@@ -932,8 +1089,13 @@ def run_tcr_validation(
                 _summarize_units(units, min_patients_for_ci),
                 _paired_differences(units, min_patients_for_ci, compartment_order),
                 n_ties={str(k): int(v) for k, v in units.groupby("compartment", observed=True)["tie"].sum().items()})
+            clone_units = units
 
-    narrative = _discordance_narrative(discordance, min_patients_for_ci) + (
+    clone_def = (_t("stessa sequenza CDR3 della catena TRB", "same CDR3 sequence of the TRB chain")
+                 if clone_col is None
+                 else _t(f"stesso valore della colonna '{clone_col}', entro paziente",
+                         f"same value of column '{clone_col}', within patient"))
+    narrative = _discordance_narrative(discordance, min_patients_for_ci, clone_def) + (
         _conventions_narrative(conventions, reference_compartment, min_patients_for_ci)
         if conventions else "")
 
@@ -942,6 +1104,7 @@ def run_tcr_validation(
         discordance=discordance, marker_error=marker_error, narrative=narrative,
         cell_flags=flags, flag_coverage=coverage, conventions=conventions,
         barcode_match=bmatch, min_patients_for_ci=min_patients_for_ci,
+        clone_units=clone_units, clone_source="vdj" if clone_col is None else f"obs:{clone_col}",
     )
 
 

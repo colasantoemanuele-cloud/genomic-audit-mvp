@@ -34,6 +34,7 @@ import pandas as pd
 import scipy.sparse as sp
 from scipy.stats import chi2_contingency
 
+from core.i18n import tr as _t
 from core.leakage_audit import LogCPM
 from core.stats import wilcoxon_min_pvalue
 from core.tcr_validation import MIN_PATIENTS_FOR_CI_DEFAULT
@@ -50,6 +51,8 @@ MIN_EXPECTED_PER_CELL = 2.0
 ALPHA = 0.05
 MIN_PVALUE_NOTE = ("Il p-value minimo non misura la potenza: dice solo quanto in basso può scendere "
                    "un test esatto con queste unità.")
+MIN_PVALUE_NOTE_EN = ("The minimum p-value does not measure power: it only says how low an exact test can go "
+                      "with these units.")
 # Classe di un confronto con un livello che non compare nei metadati: errore d'input (es. un
 # refuso), non una proprietà del disegno.
 MISSING_LEVEL_CLASS = "livello assente"
@@ -66,6 +69,12 @@ PROTOCOL_NOTE = (
     "per tessuto fissato (FFPE, 10x Flex) misurano l'RNA tramite sonde e danno profili non "
     "direttamente sovrapponibili a quelli da tessuto fresco. Un confronto fra protocolli è "
     "interpretabile solo se gli stessi pazienti sono misurati con entrambi."
+)
+PROTOCOL_NOTE_EN = (
+    "Fixed note on protocols: snRNA-seq (nuclei) under-represents immune cells and changes the measured "
+    "composition relative to scRNA-seq; protocols for fixed tissue (FFPE, 10x Flex) measure RNA through "
+    "probes and give profiles not directly comparable with those from fresh tissue. A comparison between "
+    "protocols is interpretable only if the same patients are measured with both."
 )
 
 
@@ -174,6 +183,15 @@ LIBRARY_COLLAPSE_NOTE = (
     "Tabella ridotta dalle cellule senza una colonna libreria: le librerie replicate con la stessa "
     "combinazione dei fattori indicati (es. due librerie dello stesso paziente e tessuto) sono "
     "diventate una sola riga, quindi le unità contate possono essere meno delle librerie reali.")
+LIBRARY_COLLAPSE_NOTE_EN = (
+    "Table reduced from the cells without a library column: replicated libraries with the same combination "
+    "of the given factors (e.g. two libraries of the same patient and tissue) became a single row, so the "
+    "counted units may be fewer than the real libraries.")
+
+
+def library_collapse_note() -> str:
+    """Nota sulle librerie collassate, nella lingua attiva."""
+    return _t(LIBRARY_COLLAPSE_NOTE, LIBRARY_COLLAPSE_NOTE_EN)
 
 
 def sample_sheet_from_obs(obs: pd.DataFrame, cols: list[str]) -> pd.DataFrame:
@@ -186,7 +204,7 @@ def sample_sheet_from_obs(obs: pd.DataFrame, cols: list[str]) -> pd.DataFrame:
     cols = list(dict.fromkeys(cols))
     missing = [c for c in cols if c not in obs.columns]
     if missing:
-        raise ValueError(f"colonne non trovate nei metadati: {missing}")
+        raise ValueError(_t(f"colonne non trovate nei metadati: {missing}", f"columns not found in the metadata: {missing}"))
     return as_levels(obs[cols])[0].drop_duplicates().reset_index(drop=True)
 
 
@@ -239,21 +257,33 @@ def _pair_sentence(a: str, b: str, n: int, r: int, c: int, v: float | None, alar
     """Frase per una coppia di fattori: V corretto con la sua lettura, oppure il motivo per cui
     non è valutabile o per cui la relazione è riportata fra i fatti strutturali."""
     if v is not None and structural:
-        return (f"'{a}' e '{b}': Cramér V corretto = {v:.2f} su {n} unità. La relazione fra i due "
-                f"fattori è strutturale (annidamento o coincidenza, vedi i fatti strutturali): "
-                f"l'associazione è riportata lì, non come allarme separato.")
+        return _t(f"'{a}' e '{b}': Cramér V corretto = {v:.2f} su {n} unità. La relazione fra i due "
+                  f"fattori è strutturale (annidamento o coincidenza, vedi i fatti strutturali): "
+                  f"l'associazione è riportata lì, non come allarme separato.",
+                  f"'{a}' and '{b}': corrected Cramér's V = {v:.2f} over {n} units. The relation between the "
+                  f"two factors is structural (nesting or coincidence, see the structural facts): the "
+                  f"association is reported there, not as a separate alarm.")
     if v is None:
-        return (f"'{a}' e '{b}': Cramér V non valutabile ({n} unità per {r}x{c} celle; servono "
-                f"almeno {MIN_ROWS_FOR_V} unità e in media almeno {MIN_EXPECTED_PER_CELL:g} unità "
-                f"per cella). Un numero su una tabella così piccola sarebbe instabile.")
+        return _t(f"'{a}' e '{b}': Cramér V non valutabile ({n} unità per {r}x{c} celle; servono "
+                  f"almeno {MIN_ROWS_FOR_V} unità e in media almeno {MIN_EXPECTED_PER_CELL:g} unità "
+                  f"per cella). Un numero su una tabella così piccola sarebbe instabile.",
+                  f"'{a}' and '{b}': Cramér's V not evaluable ({n} units for {r}x{c} cells; at least "
+                  f"{MIN_ROWS_FOR_V} units and on average at least {MIN_EXPECTED_PER_CELL:g} units per cell "
+                  f"are needed). A number on such a small table would be unstable.")
     if alarm:
-        return (f"'{a}' e '{b}': associazione forte (Cramér V corretto = {v:.2f}, soglia "
-                f"{v_threshold:g}, su {n} unità). I due fattori sono in parte confusi: un effetto "
-                f"attribuito all'uno può dipendere in parte dall'altro. Il V descrive la "
-                f"struttura del disegno, non un effetto biologico.")
-    return (f"'{a}' e '{b}': Cramér V corretto = {v:.2f} su {n} unità, sotto la soglia di "
-            f"{v_threshold:g}: nessuna segnalazione (non significa che il disegno sia "
-            f"perfettamente bilanciato).")
+        return _t(f"'{a}' e '{b}': associazione forte (Cramér V corretto = {v:.2f}, soglia "
+                  f"{v_threshold:g}, su {n} unità). I due fattori sono in parte confusi: un effetto "
+                  f"attribuito all'uno può dipendere in parte dall'altro. Il V descrive la "
+                  f"struttura del disegno, non un effetto biologico.",
+                  f"'{a}' and '{b}': strong association (corrected Cramér's V = {v:.2f}, threshold "
+                  f"{v_threshold:g}, over {n} units). The two factors are partly confounded: an effect "
+                  f"attributed to one may depend in part on the other. V describes the structure of the "
+                  f"design, not a biological effect.")
+    return _t(f"'{a}' e '{b}': Cramér V corretto = {v:.2f} su {n} unità, sotto la soglia di "
+              f"{v_threshold:g}: nessuna segnalazione (non significa che il disegno sia "
+              f"perfettamente bilanciato).",
+              f"'{a}' and '{b}': corrected Cramér's V = {v:.2f} over {n} units, below the threshold of "
+              f"{v_threshold:g}: no flag (it does not mean that the design is perfectly balanced).")
 
 
 def _pairs_and_findings(
@@ -269,14 +299,17 @@ def _pairs_and_findings(
     identifiers = [c for c in cols if c not in constant and sheet[c].nunique() == n]
     for c in constant:
         findings.append(StructuralFinding(
-            "costante", (c,), f"Il fattore '{c}' ha un solo livello: non entra in nessun confronto."))
+            "costante", (c,), _t(f"Il fattore '{c}' ha un solo livello: non entra in nessun confronto.",
+                                 f"Factor '{c}' has a single level: it does not enter any comparison.")))
     for c in identifiers:
         if roles[c] == "patient":
             continue
         findings.append(StructuralFinding(
             "identificatore", (c,),
-            f"Il fattore '{c}' ha un livello diverso per ogni riga (identifica il campione): "
-            f"non ha senso cercarne l'associazione con gli altri fattori."))
+            _t(f"Il fattore '{c}' ha un livello diverso per ogni riga (identifica il campione): "
+               f"non ha senso cercarne l'associazione con gli altri fattori.",
+               f"Factor '{c}' has a different level for each row (it identifies the sample): looking for its "
+               f"association with the other factors makes no sense.")))
 
     active = [c for c in cols if c not in constant and c not in identifiers]
     pairs: list[PairAssociation] = []
@@ -301,31 +334,42 @@ def _pairs_and_findings(
             if one_to_one:
                 findings.append(StructuralFinding(
                     "uno-a-uno", (a, b),
-                    f"Nel disegno attuale '{a}' e '{b}' coincidono: ogni livello dell'uno corrisponde "
-                    f"a un solo livello dell'altro e viceversa. Statisticamente sono lo stesso "
-                    f"fattore e i loro effetti non sono separabili."))
+                    _t(f"Nel disegno attuale '{a}' e '{b}' coincidono: ogni livello dell'uno corrisponde "
+                       f"a un solo livello dell'altro e viceversa. Statisticamente sono lo stesso "
+                       f"fattore e i loro effetti non sono separabili.",
+                       f"In the current design '{a}' and '{b}' coincide: each level of one corresponds to a "
+                       f"single level of the other and vice versa. Statistically they are the same factor "
+                       f"and their effects cannot be separated.")))
                 seen_structural.add((a, b))
                 continue
             for inner, outer in ((a, b), (b, a)):
                 if not _nested(sheet, inner, outer):
                     continue
                 if outer in outcome_like and roles[inner] != "outcome":
-                    extra = (" Il confronto fra i valori di '" + outer + "' può essere fatto solo "
-                             "fra pazienti diversi, mai entro lo stesso paziente."
+                    extra = (_t(f" Il confronto fra i valori di '{outer}' può essere fatto solo fra pazienti "
+                                f"diversi, mai entro lo stesso paziente.",
+                                f" The comparison between values of '{outer}' can only be made between "
+                                f"different patients, never within the same patient.")
                              if roles[inner] == "patient" else
-                             " Un effetto attribuito a '" + outer + "' non è separabile da quello "
-                             "di '" + inner + "'.")
+                             _t(f" Un effetto attribuito a '{outer}' non è separabile da quello di '{inner}'.",
+                                f" An effect attributed to '{outer}' cannot be separated from that of '{inner}'."))
                     findings.append(StructuralFinding(
                         "esito-determinato", (inner, outer),
-                        f"Nel disegno attuale ogni livello di '{inner}' ha un solo valore di "
-                        f"'{outer}': '{outer}' è interamente determinato da '{inner}'." + extra))
+                        _t(f"Nel disegno attuale ogni livello di '{inner}' ha un solo valore di "
+                           f"'{outer}': '{outer}' è interamente determinato da '{inner}'.",
+                           f"In the current design each level of '{inner}' has a single value of "
+                           f"'{outer}': '{outer}' is entirely determined by '{inner}'.") + extra))
                 else:
                     findings.append(StructuralFinding(
                         "annidamento", (inner, outer),
-                        f"Nel disegno attuale il fattore '{inner}' è annidato in '{outer}': ogni "
-                        f"livello di '{inner}' compare in un solo livello di '{outer}'. Un "
-                        f"confronto fra livelli di '{outer}' non distingue l'effetto di '{outer}' "
-                        f"da quello dei livelli di '{inner}' che contiene."))
+                        _t(f"Nel disegno attuale il fattore '{inner}' è annidato in '{outer}': ogni "
+                           f"livello di '{inner}' compare in un solo livello di '{outer}'. Un "
+                           f"confronto fra livelli di '{outer}' non distingue l'effetto di '{outer}' "
+                           f"da quello dei livelli di '{inner}' che contiene.",
+                           f"In the current design factor '{inner}' is nested in '{outer}': each level of "
+                           f"'{inner}' appears in a single level of '{outer}'. A comparison between levels of "
+                           f"'{outer}' does not distinguish the effect of '{outer}' from that of the levels "
+                           f"of '{inner}' it contains.")))
     return pairs, findings
 
 
@@ -346,11 +390,16 @@ def _technical_unit_findings(sheet: pd.DataFrame, roles: dict[str, str], patient
         if _nested(tmp, "t", "u") and _nested(tmp, "u", "t"):
             out.append(StructuralFinding(
                 "unità-tecnica", (c,),
-                f"Ogni livello di '{c}' corrisponde a una sola coppia paziente-tessuto e viceversa: "
-                f"l'effetto tecnico di '{c}' non è separabile da quello della coppia "
-                f"paziente-tessuto. È la norma senza multiplexing o librerie replicate, ma "
-                f"significa che ogni differenza fra tessuti dello stesso paziente include anche "
-                f"la differenza fra due librerie."))
+                _t(f"Ogni livello di '{c}' corrisponde a una sola coppia paziente-tessuto e viceversa: "
+                   f"l'effetto tecnico di '{c}' non è separabile da quello della coppia "
+                   f"paziente-tessuto. È la norma senza multiplexing o librerie replicate, ma "
+                   f"significa che ogni differenza fra tessuti dello stesso paziente include anche "
+                   f"la differenza fra due librerie.",
+                   f"Each level of '{c}' corresponds to a single patient-tissue pair and vice versa: the "
+                   f"technical effect of '{c}' cannot be separated from that of the patient-tissue pair. "
+                   f"This is the norm without multiplexing or replicated libraries, but it means that "
+                   f"every difference between tissues of the same patient also includes the difference "
+                   f"between two libraries.")))
     return out
 
 
@@ -424,9 +473,10 @@ def assess_comparison(
     s = as_levels(sheet)[0]
     level_a, level_b = str(level_a), str(level_b)
     if factor not in s.columns:
-        raise ValueError(f"fattore '{factor}' non trovato")
+        raise ValueError(_t(f"fattore '{factor}' non trovato", f"factor '{factor}' not found"))
     if factor == patient_col:
-        raise ValueError("il fattore del confronto non può essere la colonna paziente")
+        raise ValueError(_t("il fattore del confronto non può essere la colonna paziente",
+                            "the comparison factor cannot be the patient column"))
     rows = s[s[factor].isin([level_a, level_b])]
     pats_a = set(rows.loc[rows[factor] == level_a, patient_col])
     pats_b = set(rows.loc[rows[factor] == level_b, patient_col])
@@ -439,9 +489,11 @@ def assess_comparison(
         shown = ", ".join(repr(x) for x in levels[:12]) + (", ..." if len(levels) > 12 else "")
         return ComparisonAssessment(
             factor, level_a, level_b, "-", 0, len(pats_a), len(pats_b), MISSING_LEVEL_CLASS,
-            (f"livello '{missing}' assente",),
-            f"Confronto {label}: non valutato, il livello '{missing}' non compare nella colonna "
-            f"'{factor}' (errore d'input? livelli presenti: {shown}).")
+            (_t(f"livello '{missing}' assente", f"level '{missing}' absent"),),
+            _t(f"Confronto {label}: non valutato, il livello '{missing}' non compare nella colonna "
+               f"'{factor}' (errore d'input? livelli presenti: {shown}).",
+               f"Comparison {label}: not evaluated, level '{missing}' does not appear in column "
+               f"'{factor}' (input error? levels present: {shown})."))
 
     both = pats_a & pats_b
     role = roles.get(factor, "outcome")
@@ -451,14 +503,17 @@ def assess_comparison(
         sub = rows[rows[patient_col].isin(both)]
         excluded = len((pats_a | pats_b) - both)
         if excluded:
-            reasons.append(f"{excluded} pazienti con un solo livello esclusi dal confronto appaiato")
+            reasons.append(_t(f"{excluded} pazienti con un solo livello esclusi dal confronto appaiato",
+                              f"{excluded} patients with a single level excluded from the paired comparison"))
         min_p, min_p_test = wilcoxon_min_pvalue(units), "Wilcoxon appaiato"
         low_power = units < min_units or min_p > ALPHA
         if min_p > ALPHA:
-            power_txt = (f"con {units} pazienti appaiati anche un test di Wilcoxon esatto non può "
-                         f"scendere sotto p = {min_p:.3f}: la potenza a soglia 0.05 è nulla")
+            power_txt = _t(f"con {units} pazienti appaiati anche un test di Wilcoxon esatto non può "
+                           f"scendere sotto p = {min_p:.3f}: la potenza a soglia 0.05 è nulla",
+                           f"with {units} paired patients even an exact Wilcoxon test cannot go below "
+                           f"p = {min_p:.3f}: power at the 0.05 threshold is zero")
         elif low_power:
-            power_txt = f"meno di {min_units} pazienti appaiati"
+            power_txt = _t(f"meno di {min_units} pazienti appaiati", f"fewer than {min_units} paired patients")
         else:
             power_txt = ""
     else:
@@ -469,55 +524,81 @@ def assess_comparison(
             floor = _mann_whitney_min_pvalue(len(pats_a), len(pats_b))
             min_p, min_p_test = floor, "Mann-Whitney"
             low_power = units < min_units or floor > ALPHA
-            power_txt = (f"con {len(pats_a)} contro {len(pats_b)} pazienti il p-value minimo "
-                         f"raggiungibile da un test di Mann-Whitney esatto è {floor:.3f}: la potenza "
-                         f"a soglia 0.05 è nulla"
+            power_txt = (_t(f"con {len(pats_a)} contro {len(pats_b)} pazienti il p-value minimo "
+                            f"raggiungibile da un test di Mann-Whitney esatto è {floor:.3f}: la potenza "
+                            f"a soglia 0.05 è nulla",
+                            f"with {len(pats_a)} vs {len(pats_b)} patients the minimum p-value attainable by "
+                            f"an exact Mann-Whitney test is {floor:.3f}: power at the 0.05 threshold is zero")
                          if floor > ALPHA else
-                         f"meno di {min_units} pazienti nel gruppo più piccolo")
+                         _t(f"meno di {min_units} pazienti nel gruppo più piccolo",
+                            f"fewer than {min_units} patients in the smaller group"))
         else:
-            reason = (f"nessun paziente ha entrambi i livelli: la differenza fra '{level_a}' e "
-                      f"'{level_b}' coincide con la differenza fra due gruppi di pazienti diversi "
-                      f"(fattore confuso con il paziente)")
+            reason = _t(f"nessun paziente ha entrambi i livelli: la differenza fra '{level_a}' e "
+                        f"'{level_b}' coincide con la differenza fra due gruppi di pazienti diversi "
+                        f"(fattore confuso con il paziente)",
+                        f"no patient has both levels: the difference between '{level_a}' and "
+                        f"'{level_b}' coincides with the difference between two groups of different patients "
+                        f"(factor confounded with the patient)")
             return ComparisonAssessment(
                 factor, level_a, level_b, "-", 0, len(pats_a), len(pats_b), "non stimabile",
-                (reason,), f"Confronto {label}: non stimabile -- {reason}. Unità indipendenti: "
-                           f"0; p-value minimo non definito (nessun test possibile).")
+                (reason,), _t(f"Confronto {label}: non stimabile -- {reason}. Unità indipendenti: "
+                              f"0; p-value minimo non definito (nessun test possibile).",
+                              f"Comparison {label}: not estimable -- {reason}. Independent units: "
+                              f"0; minimum p-value undefined (no test possible)."))
 
-    tail = (f" Unità indipendenti: {units}; p-value minimo raggiungibile con un test esatto di "
-            f"{min_p_test}: {min_p:.3f}. {MIN_PVALUE_NOTE}")
+    test_en = {"Wilcoxon appaiato": "paired Wilcoxon"}.get(min_p_test, min_p_test)
+    tail = _t(f" Unità indipendenti: {units}; p-value minimo raggiungibile con un test esatto di "
+              f"{min_p_test}: {min_p:.3f}. {MIN_PVALUE_NOTE}",
+              f" Independent units: {units}; minimum p-value attainable with an exact {test_en} test: "
+              f"{min_p:.3f}. {MIN_PVALUE_NOTE_EN}")
     confounders = _technical_confounders(sub, factor, roles)
     if confounders:
-        reason = (f"il fattore tecnico {', '.join(repr(c) for c in confounders)} separa "
-                  f"perfettamente i due livelli (fattore confuso con il batch)")
+        who = ", ".join(repr(c) for c in confounders)
+        reason = _t(f"il fattore tecnico {who} separa perfettamente i due livelli (fattore confuso con il batch)",
+                    f"the technical factor {who} perfectly separates the two levels (factor confounded with "
+                    f"the batch)")
         return ComparisonAssessment(
             factor, level_a, level_b, design, units, len(pats_a), len(pats_b), "non stimabile",
-            tuple(reasons + [reason]), f"Confronto {label}: non stimabile -- {reason}." + tail,
-            min_p, min_p_test)
+            tuple(reasons + [reason]),
+            _t(f"Confronto {label}: non stimabile -- {reason}.", f"Comparison {label}: not estimable -- {reason}.")
+            + tail, min_p, min_p_test)
 
     partial, unassessed = _partial_confounders(sub, factor, roles, v_threshold)
     for c, v in partial:
-        reasons.append(f"'{c}' è fortemente associato al confronto (Cramér V = {v:.2f})")
+        reasons.append(_t(f"'{c}' è fortemente associato al confronto (Cramér V = {v:.2f})",
+                          f"'{c}' is strongly associated with the comparison (Cramér's V = {v:.2f})"))
     if unassessed:
-        reasons.append(f"l'associazione con il fattore tecnico {', '.join(repr(c) for c in unassessed)} non è "
-                       f"valutabile ({len(sub)} righe; servono almeno {MIN_ROWS_FOR_V} righe e in media "
-                       f"almeno {MIN_EXPECTED_PER_CELL:g} per cella)")
+        who = ", ".join(repr(c) for c in unassessed)
+        reasons.append(_t(f"l'associazione con il fattore tecnico {who} non è "
+                          f"valutabile ({len(sub)} righe; servono almeno {MIN_ROWS_FOR_V} righe e in media "
+                          f"almeno {MIN_EXPECTED_PER_CELL:g} per cella)",
+                          f"the association with the technical factor {who} is not evaluable ({len(sub)} rows; "
+                          f"at least {MIN_ROWS_FOR_V} rows and on average at least {MIN_EXPECTED_PER_CELL:g} "
+                          f"per cell are needed)"))
 
-    unit_word = "pazienti con entrambi i livelli" if design.startswith("appaiato") else \
-        "pazienti nel gruppo più piccolo"
+    paired = design.startswith("appaiato")
+    unit_word = (_t("pazienti con entrambi i livelli", "patients with both levels") if paired else
+                 _t("pazienti nel gruppo più piccolo", "patients in the smaller group"))
+    design_txt = _t(design, "paired (within patient)" if paired else "between patients")
     if low_power:
         cls = "stimabile con bassa potenza"
         reasons.append(power_txt)
-        sentence = (f"Confronto {label}: stimabile con bassa potenza, disegno {design}, {units} "
-                    f"{unit_word} (soglia dichiarata: {min_units} pazienti, la stessa del "
-                    f"Modulo B; {power_txt}). Un risultato non significativo qui non "
-                    f"indica assenza di effetto.")
+        sentence = _t(f"Confronto {label}: stimabile con bassa potenza, disegno {design_txt}, {units} "
+                      f"{unit_word} (soglia dichiarata: {min_units} pazienti, la stessa del "
+                      f"Modulo B; {power_txt}). Un risultato non significativo qui non "
+                      f"indica assenza di effetto.",
+                      f"Comparison {label}: estimable with low power, {design_txt} design, {units} "
+                      f"{unit_word} (declared threshold: {min_units} patients, the same as Module B; "
+                      f"{power_txt}). A non-significant result here does not indicate absence of effect.")
     else:
         cls = "stimabile"
-        sentence = (f"Confronto {label}: stimabile, disegno {design}, {units} {unit_word}. "
-                    f"L'unità indipendente è il paziente, non la cellula.")
+        sentence = _t(f"Confronto {label}: stimabile, disegno {design_txt}, {units} {unit_word}. "
+                      f"L'unità indipendente è il paziente, non la cellula.",
+                      f"Comparison {label}: estimable, {design_txt} design, {units} {unit_word}. "
+                      f"The independent unit is the patient, not the cell.")
     extra = [r for r in reasons if r != power_txt]
     if extra:
-        sentence += " Attenzione: " + "; ".join(extra) + "."
+        sentence += _t(" Attenzione: ", " Warning: ") + "; ".join(extra) + "."
     sentence += tail
     return ComparisonAssessment(factor, level_a, level_b, design, units, len(pats_a),
                                 len(pats_b), cls, tuple(reasons), sentence, min_p, min_p_test,
@@ -738,7 +819,8 @@ def run_design_audit(
     outcome_cols = list(outcome_cols or [])
     bad = set(technical_cols) - set(TECHNICAL_ROLES)
     if bad:
-        raise ValueError(f"ruoli tecnici non riconosciuti: {sorted(bad)}; ammessi: {TECHNICAL_ROLES}")
+        raise ValueError(_t(f"ruoli tecnici non riconosciuti: {sorted(bad)}; ammessi: {TECHNICAL_ROLES}",
+                            f"technical roles not recognised: {sorted(bad)}; allowed: {TECHNICAL_ROLES}"))
 
     roles: dict[str, str] = {patient_col: "patient"}
     if tissue_col:
@@ -749,16 +831,20 @@ def run_design_audit(
         roles.setdefault(col, "outcome")
     missing = [c for c in roles if c not in sheet.columns]
     if missing:
-        raise ValueError(f"colonne non trovate nei metadati: {missing}")
+        raise ValueError(_t(f"colonne non trovate nei metadati: {missing}", f"columns not found in the metadata: {missing}"))
 
     s, missing = as_levels(sheet[list(roles)].reset_index(drop=True))
     n_dup = int(s.duplicated().sum())
     if len(s) and n_dup / len(s) > MAX_DUPLICATE_FRACTION:
         raise ValueError(
-            f"{n_dup} righe su {len(s)} ripetono la stessa combinazione dei fattori indicati: la "
-            f"tabella non sembra un foglio campioni (una riga per campione o libreria). Se è una "
-            f"tabella per cellula, usa --h5ad oppure riducila alle combinazioni distinte; se ci "
-            f"sono librerie replicate, indica la colonna libreria (--technical library=<colonna>).")
+            _t(f"{n_dup} righe su {len(s)} ripetono la stessa combinazione dei fattori indicati: la "
+               f"tabella non sembra un foglio campioni (una riga per campione o libreria). Se è una "
+               f"tabella per cellula, usa --h5ad oppure riducila alle combinazioni distinte; se ci "
+               f"sono librerie replicate, indica la colonna libreria (--technical library=<colonna>).",
+               f"{n_dup} rows out of {len(s)} repeat the same combination of the given factors: the table "
+               f"does not look like a sample sheet (one row per sample or library). If it is a per-cell "
+               f"table, use --h5ad or reduce it to the distinct combinations; if there are replicated "
+               f"libraries, give the library column (--technical library=<column>)."))
     outcome_like = ([tissue_col] if tissue_col else []) + outcome_cols
     pairs, findings = _pairs_and_findings(s, roles, outcome_like, v_threshold)
     findings += _technical_unit_findings(s, roles, patient_col, tissue_col)
@@ -768,26 +854,36 @@ def run_design_audit(
 
     notes = list(extra_notes or [])
     if n_dup:
-        notes.append(f"{n_dup} righe ripetono la stessa combinazione dei fattori indicati e contano "
-                     f"come unità separate: se sono la stessa libreria, la numerosità è sovrastimata.")
+        notes.append(_t(f"{n_dup} righe ripetono la stessa combinazione dei fattori indicati e contano "
+                        f"come unità separate: se sono la stessa libreria, la numerosità è sovrastimata.",
+                        f"{n_dup} rows repeat the same combination of the given factors and count as separate "
+                        f"units: if they are the same library, the sample size is overestimated."))
     if missing:
-        notes.append("Valori mancanti trattati come livello esplicito \"NA\": " + ", ".join(
-            f"'{c}' ({n} righe)" for c, n in missing.items()) + ". Un livello \"NA\" condiviso "
-            "da più righe è trattato come un valore uguale per tutte.")
+        listed = ", ".join(_t(f"'{c}' ({n} righe)", f"'{c}' ({n} rows)") for c, n in missing.items())
+        notes.append(_t("Valori mancanti trattati come livello esplicito \"NA\": " + listed + ". Un livello "
+                        "\"NA\" condiviso da più righe è trattato come un valore uguale per tutte.",
+                        "Missing values treated as an explicit \"NA\" level: " + listed + ". An \"NA\" level "
+                        "shared by several rows is treated as the same value for all of them."))
     if "protocol" in technical_cols:
-        notes.append(PROTOCOL_NOTE)
-    notes.append("Le unità di questo audit sono le righe della tabella dei metadati (campioni o "
-                 "librerie), non le cellule: le cellule dello stesso campione non sono "
-                 "osservazioni indipendenti del disegno.")
+        notes.append(_t(PROTOCOL_NOTE, PROTOCOL_NOTE_EN))
+    notes.append(_t("Le unità di questo audit sono le righe della tabella dei metadati (campioni o "
+                    "librerie), non le cellule: le cellule dello stesso campione non sono "
+                    "osservazioni indipendenti del disegno.",
+                    "The units of this audit are the rows of the metadata table (samples or libraries), not "
+                    "the cells: cells of the same sample are not independent observations of the design."))
 
     structural = [f for f in findings if f.kind in ("annidamento", "uno-a-uno", "esito-determinato",
                                                      "unità-tecnica")]
     n_alarm = sum(p.v_alarm for p in pairs)
-    parts = [f"Audit del disegno su {len(s)} unità (righe dei metadati) e {len(roles)} fattori."]
-    parts.append(f"{len(structural)} fatti strutturali rilevati (annidamenti, coincidenze, esiti "
-                 f"determinati da un fattore)" + (":" if structural else "."))
+    parts = [_t(f"Audit del disegno su {len(s)} unità (righe dei metadati) e {len(roles)} fattori.",
+                f"Design audit on {len(s)} units (metadata rows) and {len(roles)} factors.")]
+    parts.append(_t(f"{len(structural)} fatti strutturali rilevati (annidamenti, coincidenze, esiti "
+                    f"determinati da un fattore)",
+                    f"{len(structural)} structural facts detected (nestings, coincidences, outcomes "
+                    f"determined by a factor)") + (":" if structural else "."))
     parts += [f.sentence for f in structural]
-    parts.append(f"{n_alarm} coppie di fattori con associazione forte (Cramér V >= {v_threshold:g}).")
+    parts.append(_t(f"{n_alarm} coppie di fattori con associazione forte (Cramér V >= {v_threshold:g}).",
+                    f"{n_alarm} pairs of factors with strong association (Cramér's V >= {v_threshold:g})."))
     parts += [c.sentence for c in comps]
     return DesignAuditResult(n_rows=len(s), roles=roles, pairs=pairs, findings=findings,
                              comparisons=comps, notes=notes,
