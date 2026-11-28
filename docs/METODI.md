@@ -82,10 +82,20 @@ etichette di linea, non di stato.
 
 ## 4. Tasso d'errore via marcatori (Modulo B)
 
+**Clone.** Un clone è definito entro paziente: CDR3 nucleotidica della catena TRB (stessa sequenza
+nello stesso paziente, anche se in librerie diverse dello stesso paziente). In alternativa
+(`--clone-col`) il clone è il valore di una colonna di `adata.obs` già calcolata, per esempio il
+`clone_id` di scirpy, sempre inteso entro paziente; le cellule senza valore sono escluse.
+
 **Identità di riferimento del clone.** Solo dal compartimento di riferimento (di solito il sangue):
-almeno 3 cellule del clone, frazione di cellule positive ai marcatori di ciascuna etichetta (conta
-> 0 su conteggi grezzi interi), identità = etichetta con la frazione più alta se il margine sulla
-seconda è almeno 0,20; altrimenti il clone non ha riferimento.
+almeno 3 cellule del clone (tutte le cellule del clone in quel compartimento, qualunque sia la loro
+etichetta), frazione di cellule positive ai marcatori di ciascuna etichetta. Una cellula è positiva
+ai marcatori di un'etichetta se **almeno uno** dei suoi geni ha conta > 0 sui conteggi grezzi interi
+(per CD8T: CD8A oppure CD8B); la positività non è esclusiva (una cellula può essere positiva a CD4 e
+a CD8), salvo l'opzione `--clone-marker-priority` della convenzione per clone. Identità = etichetta
+con la frazione più alta se il margine sulla seconda è almeno 0,20 (confronto con tolleranza 1e-9,
+perché in virgola mobile 3/5 − 2/5 = 0,1999…); con due frazioni uguali in testa il margine è 0 e il
+clone non ha riferimento.
 
 **Convenzione per cellula.** Unità = cellula di un clone con riferimento, fuori dal compartimento di
 riferimento, con etichetta fra le chiavi della mappa dei marcatori; errore se l'etichetta è diversa
@@ -100,8 +110,10 @@ massimo): l'etichetta di maggioranza non è definita e l'unità è esclusa dal t
 sensibilità, `--tie-rule error` li conta come errore e `--tie-rule correct` come corretti: le due
 sensibilità usano le stesse unità più i pareggi. La regola non dipende dall'ordine delle righe.
 
-**Scelta del contig.** Se una cellula ha più contig della stessa catena, vince quello con più UMI,
-poi quello con più reads, poi la CDR3 minore in ordine alfabetico. Il caso studio teneva il primo dopo un
+**Scelta del contig.** Si usano solo le catene TRA e TRB (altre righe, per esempio `Multi`, sono
+scartate) e, se le colonne ci sono, i contig `is_cell`, `high_confidence`, `productive` e
+`full_length`. Se una cellula ha più contig della stessa catena, vince quello con più UMI, poi quello
+con più reads, poi la CDR3 **nucleotidica** minore in ordine alfabetico. Il caso studio teneva il primo dopo un
 ordinamento per UMI non stabile: su GSE278694 155 cellule hanno una CDR3 TRB diversa e 879 una CDR3
 TRA diversa. Con la regola di esclusione dei pareggi il tasso per clone (TRB) coincide comunque con
 quello del caso studio; la sola unità in più (PA12, tumore) è un pareggio
@@ -109,14 +121,41 @@ quello del caso studio; la sola unità in più (PA12, tumore) è un pareggio
 
 Intervalli: sezione 2, su scala logit. Calibrazione: scenari «cellula» e «clone» della sezione 2.
 
+**Relazione con scirpy e con un controllo semplice.** La definizione di clone dello strumento
+coincide con quella di scirpy 0.26 con `receptor_arms="VDJ", dual_ir="primary_only"` (indice di Rand
+corretto 1,000 su GSE278694 e GSE200996); la definizione di default di scirpy (tutte le catene) dà un
+indice di 0,88-0,89. scirpy definisce i cloni ma non verifica la coerenza delle etichette fra
+compartimenti. Un controllo semplice (identità del clone dai marcatori su tutte le cellule del clone,
+senza margine) concorda con lo strumento sulle cellule giudicate da entrambi (kappa 1,0 su
+GSE278694 e GSE200996) ma giudica 2,9 volte più cellule su GSE278694, perché stima l'identità anche
+dalle cellule che poi giudica: il suo tasso di unità in errore scende da 0,13 a 0,09 per
+circolarità. Con l'identità dal solo sangue ma senza margine il kappa è 0,90.
+
+**Elenco dei cloni.** Con `--export-flags` lo strumento scrive anche `<nome>_audit_clones.csv`, una
+riga per unità clone-compartimento della convenzione per clone (identità di riferimento, etichetta di
+maggioranza, numero di cellule, errore, pareggio): la media degli errori non mancanti di un
+compartimento è la stima puntuale del tasso per clone.
+
 **Limiti delle sezioni 3-4 su dati reali.** Le formule sono calibrate su dati simulati (sezione 2),
 e su dati reali il Modulo B è stato eseguito su GSE278694 (il dataset su cui è nato: verifica di
 fedeltà) e su GSE200996 (validazione tecnica esterna: un'implementazione scritta solo da queste
 sezioni dà gli stessi conteggi e le stesse stime, entro 1e-15; controllo negativo e sensibilità
 superati; `validation_esterna_B/GSE200996/REPORT.md`). Il controllo positivo con errori iniettati
-non è stato valutabile su dati reali (su GSE200996 le unità con identità CD4 erano 3), e nessun
-riferimento proteico indipendente dai trascritti è stato ancora usato per verificare le etichette
-segnalate come errate. GSE139555 non era eleggibile (`validation_esterna_B/REPORT.md`).
+non è stato valutabile su dati reali (su GSE200996 le unità con identità CD4 erano 3). GSE139555 non
+era eleggibile (`validation_esterna_B/REPORT.md`).
+
+**Confronto con un riferimento proteico (GSE253723).** Su GSE253723 (He et al. 2024: CITE-seq e TCR
+sulle stesse cellule del sangue, scRNA-seq e TCR di biopsie di colon degli stessi 13 pazienti),
+criteri scritti prima del download, il modulo è stato eseguito una volta per direzione. Con il
+sangue come riferimento, le 45 cellule del colon segnalate (su 531 giudicate, 12 pazienti) erano
+tutte etichettate CD4T in cloni la cui identità proteica nel sangue (anticorpi CD4 e CD8, chiamata
+con una mistura gaussiana per pool) è CD8: 45/45 confermate, ma in soli 7 cloni di 7 pazienti, 37
+cellule da un solo clone. Sui 93 cloni con identità sia dai trascritti sia dalle proteine l'accordo è
+100% (88 CD8, 5 CD4). Nella direzione opposta (biopsia come riferimento, proteina sulla cellula
+giudicata) le cellule segnalate erano 3: non valutabile. Un'implementazione indipendente scritta solo
+da questa sezione dà gli stessi flag su tutte le 43.588 cellule. Limite: la proteina è misurata solo
+nel sangue, quindi nel colon conferma il riferimento del clone, non la singola cellula; le etichette
+del sangue degli autori usano anche le proteine.
 
 ## 5. Modulo A
 
@@ -127,6 +166,18 @@ alta, standardizzazione senza centratura; regressione logistica (C = 1, pesi bil
 random forest e gradient boosting su 50 componenti SVD. Training sottocampionato a circa 20.000
 cellule per fold, con quote proporzionali per paziente (arrotondate per difetto, minimo 1).
 Macro-F1 sulle sole classi presenti nel fold di test.
+
+**Riproducibilità numerica.** La logistica usa lbfgs con le tolleranze di default di scikit-learn
+(tol 1e-4, max_iter 1000) e converge in tutti i fold provati (GSE144735, 40 classi: 200-311
+iterazioni; con max_iter 10.000 il risultato non cambia). Il punto in cui si ferma dipende però
+dall'ordine delle somme in virgola mobile, e quindi dal numero di thread BLAS: in un fold la
+macro-F1 era 0,7111 con 12 thread e 0,7186 con 1. Con tol 1e-6 la differenza scende a 0,0011 ma il
+tempo sale di 7 volte. Fit e predict di ogni fold girano quindi con 1 thread BLAS (`threadpoolctl`;
+OpenMP resta libero, i fold possono girare in parallelo): i numeri sono uguali su macchine con lo
+stesso BLAS, qualunque sia `OMP_NUM_THREADS` o `OPENBLAS_NUM_THREADS`. Resta una sensibilità
+dell'ordine di 0,01 per fold a dettagli numerici (BLAS diverso, versione di scikit-learn): è più
+piccola della soglia del divario (0,05), non delle differenze fra modelli vicini. Lo stesso vale per la
+logistica del Modulo C.
 
 **Divario.** Media dello split casuale meno media dello split per paziente. Sotto ±0,05 è
 considerato rumore e non se ne indica la direzione; sopra +0,05 la sintesi lo segnala in rosso,
@@ -161,6 +212,15 @@ permutazione esatta dei segni con pareggi fino a 13 coppie; approssimazione norm
 **Stabilità delle spiegazioni.** Jaccard fra i 50 geni con coefficiente più grande nei fold:
 descrittivo, senza soglia.
 
+**Relazione con scikit-learn.** Il nucleo del Modulo A è una pipeline scikit-learn
+(`StratifiedGroupKFold`, `StratifiedKFold`, `LeaveOneGroupOut`, `LogisticRegression`): riscritta a
+mano in una ventina di righe dà le stesse macro-F1 su GSE125449 (differenze ≤ 0,0012 in 2 fold su
+10). Lo strumento aggiunge il controllo negativo affiancato, la soglia dichiarata del divario, la
+macro-F1 sulle sole classi presenti nel fold, il preprocessing dentro il fold, il confronto
+descrittivo fra modelli e il report. La pratica comune di calcolare geni variabili e PCA una volta su
+tutte le cellule e poi usare GroupKFold dà su GSE125449 una macro-F1 per paziente più bassa (0,678
+contro 0,779) e un divario quasi doppio (+0,211 contro +0,116).
+
 ## 6. Audit del disegno
 
 **Fatti strutturali** (deterministici): costante, identificativo di riga, annidamento (ogni livello
@@ -190,6 +250,15 @@ fattori tecnici. Bassa potenza sotto 5 unità o con p-value minimo sopra 0,05 (c
 potenza a 0,05 è nulla). Un fattore tecnico che separa perfettamente i due livelli rende il
 confronto non stimabile.
 
+**Relazione con limma e scPower.** Per i confronti entro paziente il controllo di stimabilità
+coincide con `limma::nonEstimable` sul modello ~ paziente + fattori tecnici + fattore: su quattro
+dataset (10 confronti) entrambi danno «non stimabile» negli stessi 4 casi. Per gli esiti a livello di
+paziente quel modello li dichiara non stimabili, mentre lo strumento li valuta fra pazienti: con
+limma bisogna scegliere il modello giusto per ogni confronto. Uno strumento di potenza come scPower
+(Schmid et al. 2021) stima la potenza di un disegno stimabile ma non controlla il confondimento: sugli
+stessi dati dà una potenza fra 0,30 e 0,74 anche ai 4 confronti non stimabili. I due controlli sono
+complementari.
+
 **Scomposizione della varianza.** Implementata (metodo dei momenti su pseudobulk) ma non esposta:
 la copertura dell'intervallo della quota del tessuto è 1,000, fuori dalla banda [0,90; 0,99]
 (`xfail(strict=True)`).
@@ -205,7 +274,118 @@ Calibrazione nella banda [0,90; 0,99] solo quando l'errore delle cellule con rif
 rappresentativo degli altri; con errore non rappresentativo nessuno scenario garantisce la
 copertura (`tests/test_cd8_robustness.py`). Solo da riga di comando (`--sperimentale-cd8`).
 
-## 8. Riferimenti
+## 8. Modulo C: interazioni non lineari e pathway (esplorativo)
+
+**Domanda.** In un task di classificazione con almeno 8 pazienti, un modello non lineare fa meglio
+della regressione logistica del Modulo A sugli stessi geni, valutati per paziente? Se sì, quali geni
+usa, quali coppie di geni interagiscono nel modello e a quali gene set appartengono i geni stabili?
+Il modulo nasce dalla domanda di dedurre pathway dalle classificazioni in cui la logistica non può
+rappresentare interazioni fra geni. Tutto è esplorativo e lo dichiara in ogni output.
+
+**Porta** (`core/pathway_audit.py`). LeaveOneGroupOut per paziente; in ogni fold, stimati sul solo
+training, log-CPM (1e4), i 2.000 geni a varianza più alta e il limite di 20.000 cellule
+(sottocampionamento per paziente, come il Modulo A). Riferimento: la regressione logistica del
+Modulo A (C = 1, pesi bilanciati, standardizzazione senza centratura). Modello non lineare: LightGBM
+(Ke et al. 2017; 300 alberi, learning rate 0,05, 31 foglie, almeno 20 cellule per foglia,
+sottocampionamento 0,8 delle cellule e 0,5 dei geni, pesi bilanciati, seme 0), sugli stessi geni (non
+su componenti SVD, per poterli interpretare). Macro-F1 sulle classi presenti nel paziente lasciato
+fuori. Porta aperta se Δ = media(LightGBM) − media(logistica) ≥ 0,03 **e** LightGBM fa meglio in più
+pazienti di quanti in cui fa peggio. Soglia e tutti i parametri della sezione fissati e scritti
+prima di eseguire il modulo su dati reali. Nessun p-value: i
+test sui fold di LeaveOneGroupOut non sono calibrati (sezione 5). Prima della porta sono esclusi i
+pazienti con meno di 200 cellule (`MIN_CELLS_PER_PATIENT`, ricavato dalla calibrazione, sezione 8.1;
+modificabile con `--min-cells-per-patient`): il risultato elenca gli esclusi e quante cellule
+avevano. Se restano meno di 8 pazienti il modulo non viene eseguito.
+
+**Che cosa misura la porta, e che cosa no.** Un Δ positivo indica un vantaggio non lineare, che può
+venire da interazioni fra geni ma anche da soglie non lineari su un solo gene: su dati sintetici con
+un effetto additivo debole su un solo gene LightGBM supera la logistica di circa 0,03 senza alcuna
+interazione (`tests/test_pathway_audit.py`, docstring). Il controllo con i termini di interazione
+(sotto) serve a distinguere i due casi. Nello studio di calibrazione (sezione 8.1) la porta si apre
+senza differenze vere nel 20-30% dei casi con 50 cellule per paziente (fuori dalla banda dichiarata),
+e quasi sempre con un effetto additivo senza interazioni quando le cellule di training sono poche.
+
+**Importanza e geni stabili.** I 2.000 geni più variabili sono ricalcolati una volta su tutte le
+cellule senza usare le etichette: sono l'universo dell'arricchimento. StratifiedGroupKFold a 5 fold
+per paziente (seme 0); in ogni fold LightGBM sul training (limite 20.000) e importanza per
+permutazione (Breiman 2001; Fisher et al. 2019) sulle cellule dei pazienti di test (al più 2.000,
+stratificate per classe e paziente): aumento della log-loss pesata per bilanciare le classi, 3
+permutazioni per gene. I geni mai usati dagli alberi hanno importanza 0 senza permutarli (la
+predizione non cambia). Un gene è **stabile** se è fra i primi 100 per importanza, con importanza
+positiva, in almeno 4 fold su 5.
+
+**Interazioni.** LightGBM rifatto sui 50 geni con importanza media più alta, su tutte le cellule
+(limite 20.000); valori di interazione SHAP (TreeExplainer, Lundberg et al. 2020) su 1.000 cellule
+stratificate per classe e paziente. Punteggio di una coppia (i, j) = 2 × media sulle cellule di
+|φ_ij| (sommata sulle classi se più di 2). Sui 2.000 geni il calcolo non è fattibile: la matrice
+delle interazioni ha 1.000 × 2.000 × 2.000 valori per classe (32 GB in doppia precisione). Tempo e
+picco di memoria del processo sono riportati.
+
+**Controllo delle interazioni.** Regressione logistica sui 2.000 geni più, come colonne aggiunte, i
+prodotti dei valori log-CPM delle prime 10 coppie (poi standardizzati con gli altri geni), con gli
+stessi fold della porta. Quota del divario chiusa = (F1(logistica + interazioni) − F1(logistica)) /
+(F1(LightGBM) − F1(logistica)). Le coppie sono scelte su tutti i pazienti: la quota è un limite
+superiore (ottimistica).
+
+**Arricchimento.** Test ipergeometrico unilaterale dei geni stabili contro l'universo dei 2.000 geni;
+gene set Hallmark, Reactome e GO Biological Process di MSigDB v2025.1.Hs (Liberzon et al. 2015),
+distribuiti con lo strumento (`core/data/gene_sets/`, licenza CC BY 4.0), quindi senza rete; solo i
+set con 5-500 geni nell'universo; FDR di Benjamini e Hochberg (1995) separata per collezione;
+riportati i set con FDR < 0,05. L'utente può passare i propri file GMT.
+
+**Limiti.** Con 8-20 pazienti la porta è rumorosa; l'importanza per permutazione divide il peso fra
+geni correlati e dipende dal modello; un'interazione SHAP descrive il modello addestrato, non un
+meccanismo; l'arricchimento dipende dall'universo e dalla soglia di stabilità, e i geni più variabili
+sono già arricchiti in alcune funzioni rispetto al genoma. Un risultato va confermato su una coorte
+indipendente.
+
+### 8.1 Calibrazione
+
+Dati sintetici (`core/synthetic.make_interaction_dataset`, 200 geni, due classi); 8, 12 e 20
+pazienti; 50 o 200 cellule per paziente; 10 repliche per cella (semi 0-9); la porta è calcolata con
+le funzioni dello strumento (stessi fold, modelli e soglia), senza la spiegazione. Banda dichiarata
+prima dell'esecuzione: porta aperta sotto il nullo (XOR con effetto 0) ≤ 0,10 per ogni cella con
+≥ 8 pazienti. Valori misurati:
+
+| Scenario | 50 cellule/paziente (8 / 12 / 20 pazienti) | 200 cellule/paziente (8 / 12 / 20) |
+|---|---|---|
+| nullo (XOR, effetto 0) | **0,3 / 0,3 / 0,2 (fuori banda)** | 0,1 / 0,0 / 0,0 |
+| XOR, effetto 1 | 0,2 / 0,1 / 0,4 | 0,0 / 0,3 / 0,4 |
+| XOR, effetto 2 | 0,6 / 0,9 / 1,0 | 0,9 / 1,0 / 1,0 |
+| additivo, effetto 1 (nessuna interazione) | 1,0 / 1,0 / 0,9 | 1,0 / 0,5 / 0,3 |
+| additivo, effetto 2 (nessuna interazione) | 1,0 / 1,0 / 0,9 | 1,0 / 0,1 / 0,0 |
+
+Due conseguenze. (1) Con 50 cellule per paziente la macro-F1 per paziente è rumorosa (deviazione
+standard di Δ sotto il nullo 0,05 con 8 pazienti, contro 0,02 con 200 cellule) e la porta si apre
+per caso nel 20-30% delle repliche: la banda non è rispettata. La soglia Δ non è stata cambiata;
+è stato aggiunto un minimo di cellule per paziente, ricavato e confermato con semi nuovi (sotto). (2) Senza alcuna interazione la porta si apre quasi sempre quando le cellule di
+training sono poche: LightGBM sceglie i due geni informativi fra 200, la logistica con C = 1 no. La
+porta misura quindi un vantaggio di LightGBM, non un'interazione; a distinguere i due casi è il
+controllo con i termini di prodotto. Con la coppia vera (XOR, porta aperta, 2-3 repliche per cella)
+la quota chiusa va da 0,27 a 2,12 (sopra 1: la logistica con il prodotto supera LightGBM).
+Script: `analisi/script/C1_calibrazione.py`; i file (`risultati/C1/C.csv`) si rigenerano con `analisi/riproduci.sh`.
+
+**Minimo di cellule per paziente.** Regola scritta prima delle esecuzioni (`analisi/criteri/
+C1b_minimo_cellule_moduloC.md`): il minimo è la più piccola densità fra 50, 100, 150 e 200 cellule per
+paziente con porta aperta sotto il nullo ≤ 0,10 a 8, 12 e 20 pazienti (semi 0-9), poi confermata con
+50 repliche e semi nuovi; se la conferma fallisce si passa alla densità successiva con altri semi.
+
+| Cellule per paziente | Derivazione, semi 0-9 (8 / 12 / 20 pazienti) | Conferma, 50 repliche (8 / 12 / 20) |
+|---|---|---|
+| 50 | 0,3 / 0,3 / 0,2 | — |
+| 100 | 0,2 / 0,0 / 0,0 | — |
+| 150 | 0,0 / 0,0 / 0,0 | semi 1000-1049: **0,12** / 0,06 / 0,00 (fallita) |
+| 200 | 0,1 / 0,0 / 0,0 | semi 2000-2049: 0,08 / 0,02 / 0,00 (superata) |
+
+Con 150 cellule la derivazione (10 repliche) sembrava sufficiente, ma la conferma con 50 repliche dava
+0,12 a 8 pazienti (intervallo di Wilson al 95% 0,06-0,24): dieci repliche non bastano a distinguere 0,0
+da 0,1. Con 200 cellule la conferma è nella banda (0,08, intervallo 0,03-0,19); il limite superiore
+dell'intervallo resta sopra 0,10. Con un'interazione forte (XOR, effetto 2) la porta si apre in 10
+repliche su 10 a ogni numerosità. Il minimo è necessario, non sufficiente: nei dati sintetici le due
+classi sono bilanciate dentro ogni paziente, e con classi sbilanciate la macro-F1 per paziente è più
+rumorosa.
+
+## 9. Riferimenti
 
 - Bell R. M., McCaffrey D. F. (2002). Bias reduction in standard errors for linear regression with
   multi-stage samples. *Survey Methodology* 28(2):169-181.
@@ -221,3 +401,23 @@ copertura (`tests/test_cd8_robustness.py`). Solo da riga di comando (`--sperimen
   University Press (bootstrap sui gruppi, intervalli percentile e BCa).
 - Holm S. (1979). A simple sequentially rejective multiple test procedure. *Scandinavian Journal
   of Statistics* 6(2):65-70.
+- Ke G. et al. (2017). LightGBM: a highly efficient gradient boosting decision tree. *Advances in
+  Neural Information Processing Systems* 30.
+- Lundberg S. M. et al. (2020). From local explanations to global understanding with explainable AI
+  for trees. *Nature Machine Intelligence* 2:56-67.
+- Breiman L. (2001). Random forests. *Machine Learning* 45:5-32 (importanza per permutazione).
+- Fisher A., Rudin C., Dominici F. (2019). All models are wrong, but many are useful. *Journal of
+  Machine Learning Research* 20(177):1-81.
+- Liberzon A. et al. (2015). The Molecular Signatures Database Hallmark gene set collection. *Cell
+  Systems* 1(6):417-425.
+- Benjamini Y., Hochberg Y. (1995). Controlling the false discovery rate. *Journal of the Royal
+  Statistical Society B* 57(1):289-300.
+- Schmid K. T. et al. (2021). Design and power analysis for multi-sample single cell genomics
+  experiments. *Nature Communications* 12:6625 (scPower).
+- Ritchie M. E. et al. (2015). limma powers differential expression analyses for RNA-sequencing and
+  microarray studies. *Nucleic Acids Research* 43(7):e47.
+- Sturm G. et al. (2020). Scirpy: a Scanpy extension for analyzing single-cell T-cell receptor-
+  sequencing data. *Bioinformatics* 36(18):4817-4818.
+- He J. Y. et al. (2024). Dysregulation of CD4+ and CD8+ resident memory T, myeloid, and stromal cells
+  in steroid-experienced, checkpoint inhibitor colitis. *Journal for ImmunoTherapy of Cancer*
+  12:e008628 (GSE253723).

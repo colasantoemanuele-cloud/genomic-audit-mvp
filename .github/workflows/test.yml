@@ -1,0 +1,20 @@
+# Suite veloce su Linux, Windows e macOS. Eseguita in locale solo su Linux (Python 3.12 e 3.13, 2026-11-17);
+# Windows e macOS vanno verificati al primo push.
+name: test
+on: [push, pull_request]
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.12", "3.13"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - run: uv sync --extra dev --extra pathway
+      - run: uv run ruff check .
+      - run: uv run pytest -n auto -m "not slow"

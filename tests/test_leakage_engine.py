@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 import scipy.sparse as sp
+from sklearn.linear_model import LogisticRegression
 
 from core.leakage_audit import (
     HVGSelector,
@@ -140,3 +141,54 @@ def test_non_convergence_is_declared_not_hidden():
     from core.verdict import GIALLO, leakage_summary
     per_patient = next(c for c in leakage_summary(r).checks if "split per paziente" in c.name)
     assert per_patient.state == GIALLO and "non convergente" in per_patient.text
+
+
+def _blas_threads() -> list[int]:
+    from threadpoolctl import threadpool_info
+    return [d["num_threads"] for d in threadpool_info() if d["user_api"] == "blas"]
+
+
+class _SpyLR(LogisticRegression):
+    """Logistica che registra i thread BLAS attivi in fit e predict (sopravvive a sklearn.clone)."""
+
+    seen: list[int] = []
+
+    def fit(self, X, y, sample_weight=None):
+        _SpyLR.seen.extend(_blas_threads())
+        return super().fit(X, y, sample_weight)
+
+    def predict(self, X):
+        _SpyLR.seen.extend(_blas_threads())
+        return super().predict(X)
+
+
+def test_logistic_fit_runs_with_one_blas_thread_whatever_the_environment(monkeypatch):
+    # lbfgs si ferma in punti diversi con 1 o 12 thread BLAS (GSE144735, 40 classi: macro-F1 di un
+    # fold 0,7186 contro 0,7111): il fit deve girare con BLAS_THREADS thread anche se l'ambiente ne
+    # concede di più
+    from threadpoolctl import threadpool_limits
+
+    import core.leakage_audit as la
+    if not _blas_threads():
+        pytest.skip("nessuna libreria BLAS visibile a threadpoolctl")
+    orig = la._reference_model
+    monkeypatch.setattr(la, "_reference_model", lambda seed: _SpyLR(**orig(seed).get_params()))
+    _SpyLR.seen = []
+    with threadpool_limits(limits=4, user_api="blas"):
+        assert set(_blas_threads()) == {4}
+        la.run_leakage_audit(_small(), "label", "patient_id", benchmark=False, n_jobs=1)
+    assert la.BLAS_THREADS == 1
+    assert _SpyLR.seen and set(_SpyLR.seen) == {1}
+
+
+def test_results_do_not_depend_on_blas_threads_of_the_environment():
+    from threadpoolctl import threadpool_limits
+    a = _small()
+    with threadpool_limits(limits=1, user_api="blas"):
+        one = run_leakage_audit(a, "label", "patient_id", benchmark=True)
+    with threadpool_limits(limits=4, user_api="blas"):
+        four = run_leakage_audit(a, "label", "patient_id", benchmark=True)
+    assert one.grouped.fold_scores == four.grouped.fold_scores
+    assert one.random.fold_scores == four.random.fold_scores
+    for m in one.model_comparison.scores:
+        assert one.model_comparison.scores[m].fold_scores == four.model_comparison.scores[m].fold_scores

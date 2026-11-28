@@ -92,7 +92,7 @@ def test_markdown_report_contains_verdicts_definitions_and_limits():
     md = render_markdown_report(design_result=d, dataset_name="prova")
     assert "## Sintesi dei controlli" in md and "giallo: stima con limiti" in md and "Regola Disegno" in md
     assert "Verdetto" not in md
-    assert "## Limiti dichiarati" in md and "solo in GSE278694" in md
+    assert "## Limiti dichiarati" in md and "GSE253723" in md and "Modulo C è esplorativo" in md
 
 
 def test_tcr_by_celltype_is_descriptive_table():

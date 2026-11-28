@@ -1,0 +1,17 @@
+cff-version: 1.2.0
+message: "Se usi questo software, citalo con i metadati qui sotto. / If you use this software, please cite it as below."
+title: "genomic-audit: design, patient-leakage, TCR-consistency and exploratory pathway audits for small single-cell cohorts"
+type: software
+authors:
+  - family-names: Colasanto
+    given-names: Emanuele
+version: 0.10.0
+date-released: 2026-11-16
+license: MIT
+repository-code: "https://github.com/colasantoemanuele-cloud/genomic-audit-mvp"
+keywords:
+  - single-cell RNA-seq
+  - TCR
+  - data leakage
+  - experimental design
+  - reproducibility

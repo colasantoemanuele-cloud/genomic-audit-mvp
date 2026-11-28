@@ -13,7 +13,8 @@ lanciare ciascuna parte, come leggere i risultati e che cosa i risultati **non**
 |---|---|---|
 | Audit del disegno | Quali confronti il disegno dello studio permette di stimare, e con quanti pazienti indipendenti? | Solo il foglio dei campioni (CSV/TSV) |
 | Modulo A | Quanto cambia l'accuratezza di un classificatore cellulare se la valutazione mescola cellule dello stesso paziente fra training e test? | Un `.h5ad` con conteggi grezzi, paziente ed etichetta |
-| Modulo B | Le cellule dello stesso clone T hanno la stessa etichetta CD4/CD8 in sangue, tumore e tessuto normale? | Il `.h5ad` più i file VDJ di Cell Ranger, un manifest e un compartimento di riferimento |
+| Modulo B | Le cellule dello stesso clone T hanno la stessa etichetta CD4/CD8 in sangue, tumore e tessuto normale? | Il `.h5ad` più i file VDJ di Cell Ranger e un manifest (oppure una colonna con il clone già definito, per esempio da scirpy) e un compartimento di riferimento |
+| Modulo C (esplorativo) | Un modello non lineare classifica meglio della regressione logistica, valutato per paziente? Se sì, quali geni, coppie di geni e pathway usa? | Lo stesso `.h5ad` del Modulo A, almeno 8 pazienti con almeno 200 cellule, le dipendenze opzionali `lightgbm` e `shap` |
 
 Tutto gira sul computer dell'utente: nessun dato esce dalla macchina (sezione 8).
 
@@ -135,13 +136,74 @@ audit-sc tcr --h5ad dati.h5ad --vdj-manifest vdj_manifest.csv \
     --out risultati/moduloB.html
 ```
 
-Opzioni utili: `--export-flags` scrive una copia dell'`.h5ad` con due colonne di flag per cellula
-e un CSV; `--compartment-order Tumor,Normal` fissa il verso delle differenze fra compartimenti;
+Opzioni utili: `--export-flags` scrive una copia dell'`.h5ad` con due colonne di flag per cellula,
+un CSV dei flag e `<nome>_audit_clones.csv`, l'elenco delle unità clone-compartimento con identità
+di riferimento, etichetta di maggioranza ed errore (i cloni segnalati sono le righe con `error` = 1); `--compartment-order Tumor,Normal` fissa il verso delle differenze fra compartimenti;
 `--convention cell|clone|both` sceglie la definizione del tasso d'errore (default: entrambe).
 Nella convenzione per clone le unità con l'etichetta di maggioranza in pareggio sono escluse e
 contate a parte (il report dice quante sono); `--tie-rule error` o `--tie-rule correct` le conta
 come errore o come corrette: vale la pena eseguire le due sensibilità quando i pareggi sono
 più di qualche unità.
+
+**Clone già definito (per esempio con scirpy).** Se i cloni sono già stati calcolati, al posto del
+manifest e dei file VDJ si può indicare la colonna di `obs` che li contiene; il clone è sempre
+inteso entro paziente, e le cellule senza valore sono escluse:
+
+```python
+import scirpy as ir                      # dopo aver letto i file VDJ con scirpy e unito il TCR all'AnnData
+ir.pp.ir_dist(adata, metric="identity", sequence="nt")
+ir.tl.define_clonotypes(adata, receptor_arms="VDJ", dual_ir="primary_only")  # = clone TRB dello strumento
+adata.write_h5ad("studio_con_cloni.h5ad")
+```
+
+```bash
+audit-sc tcr --h5ad studio_con_cloni.h5ad --clone-col clone_id \
+    --patient-col patient --compartment-col compartment --celltype-col celltype \
+    --marker-map marcatori.json --reference-compartment PBMC --out risultati/moduloB.html
+```
+
+Con le impostazioni di default di scirpy (tutte le catene) i cloni sono un po' diversi da quelli
+TRB dello strumento (indice di Rand corretto 0,88-0,89 su due dataset reali): il report dice quale
+colonna è stata usata.
+
+### 3.4 Modulo C (esplorativo): interazioni non lineari e pathway
+
+Serve lo stesso `.h5ad` del Modulo A (conteggi grezzi, paziente, etichetta da classificare), con
+almeno 8 pazienti con almeno 200 cellule ciascuno e ogni classe in almeno 2 pazienti. I pazienti con
+meno di 200 cellule sono esclusi e il report li elenca: con poche cellule per paziente la porta si
+apriva per caso fino al 30% delle volte (METODI §8.1). `--min-cells-per-patient` cambia il minimo, e il
+report dichiara il valore usato. Le dipendenze in più si installano con
+`uv sync --extra pathway` (oppure `pip install -e ".[pathway]"`).
+
+```bash
+audit-sc pathways --h5ad dati.h5ad --target-col tissue --patient-col patient \
+    --export-tables --out risultati/moduloC.html
+```
+
+Che cosa fa, in ordine:
+1. **Porta.** Confronta, lasciando fuori un paziente alla volta, la regressione logistica del
+   Modulo A con LightGBM sugli stessi 2.000 geni più variabili. Se LightGBM non fa meglio di almeno
+   0,03 di macro-F1 (e in più pazienti di quanti in cui fa peggio), il modulo si ferma qui: «porta
+   chiusa» è un risultato, non un errore.
+2. **Geni stabili.** Importanza per permutazione su pazienti mai visti; un gene è stabile se è fra
+   i primi 100 in almeno 4 fold su 5.
+3. **Coppie di geni.** Interazioni SHAP di un modello sui 50 geni più importanti, calcolate su 1.000
+   cellule; il report dice quanto tempo e memoria sono serviti.
+4. **Controllo.** Aggiunge alla logistica i prodotti delle prime 10 coppie e misura quanta parte del
+   divario si chiude. Se la quota è piccola, il vantaggio di LightGBM viene probabilmente da soglie
+   non lineari sui singoli geni, non da interazioni.
+5. **Pathway.** Arricchimento dei geni stabili in Hallmark, Reactome e GO (file locali, nessuna
+   connessione), con FDR per collezione. `--gene-sets file1.gmt file2.gmt.gz` usa gene set propri.
+
+`--forza-spiegazione` calcola i passi 2-5 anche con la porta chiusa: serve per un **controllo
+positivo** (una classificazione di cui si conoscono i pathway, per esempio CD4 contro CD8 contro NK,
+dove deve emergere la citotossicità) e il report lo dichiara in evidenza. `--export-tables` scrive in
+CSV importanza, geni stabili, coppie e arricchimento.
+
+Come leggere il risultato: un gene set arricchito dice che i geni su cui il modello si appoggia
+appartengono a quel processo; non dice che il processo è attivato, né in che verso (la colonna «più
+alto in» dà solo la classe con l'espressione media più alta), né che l'interazione esiste nella
+cellula. Con 8-20 pazienti è un'ipotesi da verificare su un'altra coorte.
 
 ## 4. Da Seurat (`.rds`) a `.h5ad`
 
@@ -229,7 +291,7 @@ particolare:
 - un tasso d'errore in verde vuol dire che l'intervallo è stato prodotto, non che il tasso sia
   basso: il numero va letto;
 - il confronto fra modelli del Modulo A, quando eseguito, è giallo per costruzione: è solo
-  descrittivo.
+  descrittivo; lo stesso vale per tutti i controlli del Modulo C, che è esplorativo.
 
 Le regole esatte sono stampate nel report, sotto la tabella.
 
@@ -247,7 +309,13 @@ Le regole esatte sono stampate nel report, sotto la tabella.
   dichiarate; non ha potuto verificare che rilevi errori iniettati, né che le etichette segnalate
   siano davvero errate, perché manca un riferimento proteico
   (`validation_esterna_B/GSE200996/REPORT.md`). GSE139555 non era eleggibile (sangue per soli 4
-  pazienti).
+  pazienti). Su GSE253723 (CITE-seq e TCR nel sangue, TCR nel colon, 13 pazienti) le 45 cellule del
+  colon segnalate erano tutte in cloni la cui identità misurata con le proteine CD4/CD8 nel sangue
+  confermava la segnalazione, ma in soli 7 cloni; la proteina non c'era nel colon (METODI §4).
+- **Modulo C.** È esplorativo: la porta può aprirsi anche per soglie non lineari su un solo gene, e
+  il minimo di 200 cellule per paziente è calibrato su dati sintetici con classi bilanciate;
+  geni, coppie e pathway descrivono il modello, non un meccanismo, e con 8-20 pazienti vanno
+  confermati su un'altra coorte.
 - **Convenzione «per clone».** Di default conta come errore ogni etichetta fuori dalla mappa dei
   marcatori, anche mieloide o B; `--clone-error-labels` limita le etichette ammesse.
 - **Pochi pazienti.** Sotto 5 pazienti nessun intervallo; con 5-10 pazienti gli intervalli sono
