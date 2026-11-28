@@ -470,8 +470,8 @@ uv run pytest -n auto -m "not slow"    # without the long calibrations
 Calibrations declare their bands in the docstring before running; a band is never widened to make a
 number pass, and an estimator out of band is marked `xfail(strict=True)` and not exposed. Results of
 the latest runs are in the "Test" section of the Italian README. The CI workflow
-(`.github/workflows/test.yml`) was run locally on Linux with Python 3.12 and 3.13; Windows and macOS
-have not been verified yet.
+(`.github/workflows/test.yml`) was run locally on Linux with Python 3.12 and 3.13; tested on Linux
+(CI on Ubuntu); Windows and macOS not verified.
 
 ## Reproducing the article analyses
 

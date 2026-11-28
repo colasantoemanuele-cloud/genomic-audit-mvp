@@ -12,7 +12,7 @@ quando dominano).
 | 3 | **Pacchetto `genomic_audit`** | Spostare `core/`, `cli.py` e `app.py` in un pacchetto importabile, mantenere il comando `audit-sc`, includere o incorporare `.streamlit/config.toml`, aggiornare test e documenti | 2-3 h |
 | 4 | **Installazione senza rete** | Pacchetto di wheel per Linux, script di installazione, prova su una macchina senza connessione | 1-2 h |
 | 5 | **Dockerfile** | Immagine che avvia l'app solo su localhost; prova di avvio; requisiti minimi misurati (RAM, disco, tempo) | 1-2 h |
-| 6 | **Integrazione continua** | GitHub Actions su Ubuntu, Windows e macOS con Python 3.12 e 3.13; verifica al primo push | 1 h, più il tempo di correzione dei problemi specifici di Windows/macOS (non stimabile prima della prima esecuzione) |
+| 6 | **Integrazione continua** | GitHub Actions con Python 3.12 e 3.13: testato su Linux (CI su Ubuntu); Windows e macOS non verificati | 1 h |
 | 7 | **Scalabilità** | Dataset sintetico di circa 300.000 cellule × 30.000 geni × 30 pazienti; tempi e memoria con `/usr/bin/time -v` per ogni modulo | 2-3 h, di cui 1-2 h di calcolo |
 | 8 | **Documentazione 1.0** | `docs/VALIDAZIONE.md` (sintesi di tutte le verifiche), revisione di `GUIDA_UTENTE.md` e `METODI.md`, nota sulla protezione dei dati, report HTML di esempio su dati reali in `docs/esempi/` | 2-3 h |
 | 9 | **Rilascio 1.0.0** | Versione 1.0.0, `CHANGELOG.md`, `CITATION.cff`, tag `v1.0.0` | 0,5 h |
@@ -38,5 +38,4 @@ Totale stimato: **circa 22-35 h** di lavoro.
   in LeaveOneGroupOut e non sono esposti (`revisione/log/a2_calibrazione.txt`).
 - Nessun utente esterno ha provato lo strumento; la prova della guida (C2, GSE144735) è stata
   fatta da chi lo ha sviluppato.
-- Le prove di installazione coprono Linux con Python 3.12 e 3.13; Windows e macOS non sono provati
-  (voce 6).
+- Testato su Linux (CI su Ubuntu); Windows e macOS non verificati (voce 6).

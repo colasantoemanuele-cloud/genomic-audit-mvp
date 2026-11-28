@@ -35,7 +35,7 @@
   positivo = almeno un gene, positività non esclusiva, clone entro paziente fra librerie, CDR3
   nucleotidica); relazione con scikit-learn, limma, scPower e scirpy.
 - Sintesi dei controlli: aggiornato un limite fisso superato («Modulo B eseguito solo su GSE278694»).
-- `CITATION.cff`, questo file, workflow di integrazione continua (passi eseguiti in locale su Linux con Python 3.12 e 3.13: 166 test passati, 3 saltati per dati reali assenti; Windows e macOS non ancora verificati).
+- `CITATION.cff`, questo file, workflow di integrazione continua (passi eseguiti in locale su Linux con Python 3.12 e 3.13: 166 test passati, 3 saltati per dati reali assenti; testato su Linux (CI su Ubuntu); Windows e macOS non verificati).
 
 ## 0.9.1
 
