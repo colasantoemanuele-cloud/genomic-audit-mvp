@@ -191,6 +191,17 @@ def test_surrogates_match_explicit_permutation(engine_class, z):
             assert got[s, k] == pytest.approx(E.rows([*z, 5]).mean() - E.rows([0, *z, 5]).mean(), abs=1e-7)
 
 
+@pytest.mark.parametrize("task", TASKS)
+@pytest.mark.parametrize("scenario", ["synergy", "redundancy", "unique"])
+def test_parallel_equals_serial(scenario, task):
+    serial, par = run(scenario, task), hifi(*make_data(scenario, task), task=task, n_jobs=2)
+    z = ["z_min", "z_max"]
+    assert par.table[z].equals(serial.table[z])
+    assert np.allclose(par.table.drop(columns=z).astype(float), serial.table.drop(columns=z).astype(float), rtol=0, atol=1e-12)
+    for a, b in ((par.U, serial.U), (par.R, serial.R), (par.S, serial.S)):
+        pd.testing.assert_frame_equal(a, b, rtol=0, atol=1e-12)
+
+
 def test_logistic_sensitivity_on_synergy():
     """Logistica sugli z trovati da lpm: stessi z e stesso quadro della ricerca logistica completa."""
     X, y, g = make_data("synergy", "lpm")

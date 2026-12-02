@@ -57,6 +57,7 @@ from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
+from joblib import Parallel, delayed
 from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import GroupKFold
 from threadpoolctl import threadpool_limits
@@ -352,23 +353,31 @@ def _score(engine: _Engine, names, selected, task: str) -> HiFiResult:
                       baseline_error=engine.error([]), n_folds=len(engine.folds), task=task)
 
 
+def _select(engine, groups, x, n_surrogates, seed, max_z):
+    with threadpool_limits(limits=1):  # anche nei processi figli
+        return (x, _greedy(engine, groups, x, -1, n_surrogates, seed, max_z),
+                _greedy(engine, groups, x, +1, n_surrogates, seed, max_z))
+
+
 def hifi(X, y, groups, task: str = "auto", names=None, variables=None, n_folds: int = N_FOLDS,
          n_surrogates: int = N_SURROGATES, seed: int = 0, max_z: int | None = None,
-         c: float = C_LOGISTIC, baseline: str = "oof") -> HiFiResult:
+         c: float = C_LOGISTIC, baseline: str = "oof", n_jobs: int = 1) -> HiFiResult:
     """Punteggi Hi-Fi globali e locali.
 
     ``task``: ``regression``, ``lpm``, ``classification`` (logistica) oppure ``auto`` (lpm se y ha due
     valori, altrimenti regressione).
     ``variables``: indici delle variabili da valutare (default: tutte; le altre restano candidate per z).
-    ``max_z``: massimo di variabili in z (default: nessun limite). Vedi la docstring del modulo per le
+    ``max_z``: massimo di variabili in z (default: nessun limite).
+    ``n_jobs``: processi per la ricerca di z, una variabile per compito (un thread ciascuno); i semi dipendono
+    dalla variabile, quindi il risultato non cambia. Vedi la docstring del modulo per le
     scelte che non vengono dagli articoli, fra cui il test di arresto.
     """
     X, y, groups, names, folds, task = _prepare(X, y, groups, task, names, n_folds, baseline)
     variables = range(X.shape[1]) if variables is None else list(variables)
     with threadpool_limits(limits=1):
         engine = (_Classification if task == "classification" else _Regression)(X, y, folds, baseline, c)
-        selected = [(x, _greedy(engine, groups, x, -1, n_surrogates, seed, max_z),
-                     _greedy(engine, groups, x, +1, n_surrogates, seed, max_z)) for x in variables]
+        selected = Parallel(n_jobs=n_jobs)(
+            delayed(_select)(engine, groups, x, n_surrogates, seed, max_z) for x in variables)
         return _score(engine, names, selected, task)
 
 
