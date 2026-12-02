@@ -20,3 +20,4 @@ Criteri, scritti prima di ogni calcolo: `../pilota_hifi_*.md`.
 | `V3.py` | Hallmark disgiunti | v3 |
 | `V4.py` | sottotipi mieloidi come covariate | v4 |
 | `CP.py`, `CP_catena.sh` | controllo positivo semi-sintetico | controllo positivo |
+| `reciprocita.py` | coppie reciproche per S su risultati salvati (nessun nuovo calcolo Hi-Fi) | reciprocità |
